@@ -18,6 +18,33 @@
   };
   const nationalAtlas=get('national-atlas');
   const intro=get('situation-intro');
+  const mapPreview=get('battle-map-preview'), mapStatus=get('battle-map-status');
+  const mapStatusText=get('battle-map-status-text'), mapRetry=get('battle-map-retry');
+  const atlasSource=nationalAtlas?.getAttribute('src'), overviewPreview=mapPreview?.getAttribute('src');
+  let mapDisplay, mapWait;
+  function setMapDisplay(state){
+    const messages={
+      loading:'1128 年地图预览 · 正在载入可操作的地图',
+      flat:'可先操作平面地图 · 3D 地形正在加载',
+      fallback:'3D 地形暂时未能加载 · 可继续操作平面地图',
+      'waiting-flat':'1128 年地图预览 · 正在读取疆域数据',
+      terrain:'',
+    };
+    if(!Object.hasOwn(messages,state)||state===mapDisplay)return;
+    mapDisplay=state;
+    const showingPreview=state==='loading'||state==='waiting-flat';
+    mapPreview.hidden=!showingPreview;
+    if(showingPreview)setMapPreview();
+    mapStatus.hidden=state==='terrain';
+    mapStatusText.textContent=messages[state];
+    mapRetry.hidden=state!=='fallback';
+    mapRetry.textContent=state==='fallback'?'重试 3D':'重试地图';
+    clearTimeout(mapWait);
+    if(showingPreview)mapWait=setTimeout(()=>{
+      mapStatusText.textContent='1128 年地图预览 · 地图仍在加载';
+      mapRetry.hidden=false;
+    },15000);
+  }
   const locationViews=['nanyang','story','shanzhou'];
   const chapterViews={briefing:'story',courier:'nanyang',meeting:'yanling','march-yue':'story',contact:'changshe','reserve-exit':'story'};
   const actionViews={briefing:'yanling',depart:'nanyang',yamen:'yanling',conference:'yanling'};
@@ -42,6 +69,44 @@
   }
   let atlasMode='overview', cardIndex=0, resumeAfterCard=false, followMode=null, lastChapter=null;
   let partyStage=partyStages[0], departureTime=0, progress=0, lastCast=null;
+  const battleFronts=new Map(cfg.fronts.map(front=>[front.id,front]));
+  let lastArmiesTime=-1, lastArmiesEvents=-1;
+  function frontPosition(id,x,y){
+    const front=battleFronts.get(id);
+    return [front.geo[0]+(x-front.x)*.012,front.geo[1]-(y-front.y)*.010];
+  }
+  function sendArmies(force=false){
+    const {time,log,groups}=latest;
+    if(!force&&log.length===lastArmiesEvents&&time>=lastArmiesTime&&time-lastArmiesTime<1/24)return;
+    lastArmiesTime=time;
+    lastArmiesEvents=log.length;
+    const events=log.map(event=>event.id);
+    const eventTimes=new Map(log.map(event=>[event.id,event.time]));
+    const units=[];
+    for(const group of groups){
+      const enters=eventTimes.get(group.reveal), exits=eventTimes.get(group.displayUntil);
+      if(group.reveal&&enters===undefined)continue;
+      const opacity=Math.min(1,enters===undefined?1:time-enters,exits===undefined?1:1-(time-exits));
+      if(opacity<=0&&exits!==undefined)continue;
+      const {id,name,side,type,formation,status,route}=group;
+      let [lon,lat]=frontPosition(group.front,group.x,group.y);
+      let heading=null, fraction=0;
+      if(route){
+        const from=frontPosition(group.front,route.x,route.y);
+        const to=frontPosition(route.front,route.toX,route.toY);
+        fraction=Math.max(0,Math.min(1,(time-route.start)/(route.end-route.start)));
+        lon=from[0]+(to[0]-from[0])*fraction;
+        lat=from[1]+(to[1]-from[1])*fraction;
+        heading=Math.atan2((to[0]-from[0])*Math.cos(lat*Math.PI/180),to[1]-from[1]);
+      }
+      const motion=route?.motion??(route?'marching':status);
+      const scatter=motion==='rout'?Math.min(1,(time-route.start)*.48):
+        motion==='disordered'?1-fraction:Number(status==='routed');
+      units.push({id,name,side,type,formation,lon,lat,motion,heading,scatter,status,opacity});
+    }
+    nationalAtlas.contentWindow.postMessage({type:'atlas-changshe-armies',time,events,units,crossings:cfg.situation?.crossings},
+      location.origin==='null'?'*':location.origin);
+  }
   function sendCastStage(force=false){
     const stage=partyStage.stage,follow=followMode==='zhao';
     if(!force&&lastCast?.stage===stage&&lastCast.follow===follow){
@@ -58,6 +123,7 @@
   }
   function setAtlasView(mode){
     atlasMode=mode;
+    if(!mapPreview.hidden)setMapPreview();
     if(mode!=='overview')cardIndex=mode==='shanzhou'?2:mode==='nanyang'?0:1;
     sendAtlasView(true);
     sendCastStage(true);
@@ -66,6 +132,10 @@
     }
     get('west-note').hidden=mode!=='shanzhou';
     get('polity-legend').hidden=mode!=='overview';
+  }
+  function setMapPreview(){
+    const source=atlasMode==='changshe'||atlasMode==='story'?mapPreview.dataset.nearSrc:overviewPreview;
+    if(mapPreview.getAttribute('src')!==source)mapPreview.setAttribute('src',source);
   }
   function closeSituation(){
     introDismissed=true;
@@ -96,9 +166,25 @@
     play.disabled=true;
   }
   if(nationalAtlas){
+    setMapDisplay('loading');
+    mapRetry.onclick=()=>{
+      if(mapDisplay==='fallback'){
+        setMapDisplay('flat');
+        nationalAtlas.contentWindow.postMessage({type:'atlas-changshe-retry'},location.origin==='null'?'*':location.origin);
+      }else{
+        mapDisplay=null;
+        setMapDisplay('loading');
+        nationalAtlas.src=atlasSource;
+      }
+    };
     window.addEventListener('message',event=>{
       if(event.source!==nationalAtlas.contentWindow||event.origin!==location.origin)return;
-      if(event.data?.type==='atlas-changshe-ready'){sendCastStage(true);sendAtlasView();}
+      if(event.data?.type==='atlas-changshe-ready'){
+        nationalAtlas.contentWindow.postMessage({type:'atlas-changshe-rivers',rivers:cfg.situation.rivers},
+          location.origin==='null'?'*':location.origin);
+        sendCastStage(true);sendArmies(true);sendAtlasView();
+      }
+      else if(event.data?.type==='atlas-changshe-display')setMapDisplay(event.data.state);
       else if(event.data?.type==='atlas-changshe-scale'&&typeof event.data.wide==='boolean'){
         get('polity-legend').hidden=!event.data.wide;
       }
@@ -268,6 +354,7 @@
       }
       progress=partyStage.duration?Math.min(1,Math.max(0,(snapshot.time-departureTime)/partyStage.duration)):0;
       sendCastStage();
+      sendArmies();
       if(stageChanged&&followMode==='zhao'&&atlasMode!==partyStage.view)setAtlasView(partyStage.view);
     }
     const eventId=snapshot.log.at(-1)?.id??null;
@@ -345,6 +432,7 @@
     if(sceneChanged&&waiting)showScene(snapshot.log.at(-1));
   }
   function pause(){
+    if(running&&nationalAtlas&&lastArmiesTime!==latest.time)sendArmies(true);
     if(running&&nationalAtlas&&partyStage.duration&&lastCast?.progress!==progress)sendCastStage(true);
     running=false;cancelAnimationFrame(frame);play.textContent=latest.time?'继续':'开始';
   }

@@ -46,7 +46,8 @@
     const markerGroup=new T.Group();
     scene.add(markerGroup);
     // The novel's river crossing is a geographic cue. Its path is schematic.
-    const riverTrace=[[113.83,34.21],[113.86,34.16],[113.90,34.12],[113.88,34.08],[113.91,34.02],[113.94,33.96],[113.91,33.89]];
+    const [east,west]=config.situation.rivers;
+    const riverTrace=east.points;
     const stream=new T.CatmullRomCurve3(riverTrace.map(geo=>{
       const [x,z]=project(...geo);
       return new T.Vector3(x,local.elevation(...geo)+.035,z);
@@ -54,9 +55,9 @@
     const waterShape=new T.TubeGeometry(stream,56,.085,5,false);
     markerGroup.add(new T.Mesh(waterShape,new T.MeshBasicMaterial({color:'#5b8990'})));
     const riverLabel=label('清潩水（示意）','terrain-city');
-    const westRiver=config.situation?.westRiver;
+    const westRiver=west.points;
     const westLabel=label('浊潩水（示意）','terrain-city');
-    const westLabelPoint=westRiver&&raisedPoint(westRiver[2],.25);
+    const westLabelPoint=raisedPoint(west.labelPoint,.25);
     if(westRiver){
       const branch=new T.CatmullRomCurve3(westRiver.map(geo=>raisedPoint(geo,.045)));
       markerGroup.add(new T.Mesh(new T.TubeGeometry(branch,49,.075,5,false),
@@ -75,7 +76,7 @@
     }
     const crossingTag=label('浮桥已拆','terrain-dispersal');
     const crossingPoint=crossings[3]&&raisedPoint(crossings[3],.6);
-    const riverGeo=[113.88,34.08], [riverX,riverZ]=project(...riverGeo);
+    const riverGeo=east.labelPoint, [riverX,riverZ]=project(...riverGeo);
     function label(text,className){
       const element=document.createElement('span');
       element.className='terrain-tag '+className;element.textContent=text;labels.append(element);return element;

@@ -88,9 +88,10 @@ function shortSha256(filePath) {
 function syncPageAssets(rootDir, page, checkOnly) {
   const file = path.join(rootDir, page);
   const html = fs.readFileSync(file, 'utf8');
-  const tags = /(<(?:script|link)\b[^>]*?\s(?:src|href|data-figure-src)=")([\w./-]+\.(?:js|css))(?:\?v=[\w.-]+)?(")/g;
-  const updated = html.replace(tags, (_, prefix, asset, quote) =>
-    prefix + asset + '?v=' + shortSha256(path.join(path.dirname(file), asset)) + quote);
+  const assets = /(\s(?:src|href|data-figure-src|data-near-src)=")([\w./-]+\.(?:js|css|webp))(?:\?v=[\w.-]+)?(")/g;
+  const updated = html.replace(/<(?:script|link|img)\b[^>]*>/g, tag =>
+    tag.replace(assets, (_, prefix, asset, quote) =>
+      prefix + asset + '?v=' + shortSha256(path.join(path.dirname(file), asset)) + quote));
   if (updated === html) return false;
   assert(!checkOnly, 'Stale ' + page + ' asset hashes. Run node scripts/sync_version.js --write-only');
   fs.writeFileSync(file, updated, 'utf8');

@@ -44,7 +44,11 @@ window.atlasCampaignDemo={
     center:[113.79,33.99],
     distance:120,
     siege:'changshe',
-    westRiver:[[113.83,34.21],[113.78,34.16],[113.74,34.07],[113.75,33.99],[113.81,33.92],[113.91,33.89]],
+    // Schematic waterways from the local battlefield, shared with both national map views.
+    rivers:[
+      {name:'清潩水',labelPoint:[113.88,34.08],points:[[113.83,34.21],[113.86,34.16],[113.90,34.12],[113.88,34.08],[113.91,34.02],[113.94,33.96],[113.91,33.89]]},
+      {name:'浊潩水',labelPoint:[113.74,34.07],points:[[113.83,34.21],[113.78,34.16],[113.74,34.07],[113.75,33.99],[113.81,33.92],[113.91,33.89]]},
+    ],
     crossings:[[113.90,34.121],[113.90,34.116],[113.90,34.111],[113.88,34.079],[113.88,34.074],[113.89,34.067]],
     // Directions from the reader-provided adaptation map. Locations and paths are schematic.
     dispersal:[
@@ -129,11 +133,11 @@ window.atlasCampaignDemo={
     {id:'yanling-total',name:'鄢陵援军',side:'friendly',type:'infantry',formation:'block',count:1,front:'yanling',x:77,y:21,displayUntil:'march-yue'},
     {id:'yue',name:'岳飞部',side:'friendly',type:'infantry',formation:'block',count:132,front:'yanling',x:74,y:27,labelY:3.8},
     {id:'ma',name:'马皋等 · 北路佯动',side:'friendly',type:'infantry',formation:'column',count:64,front:'yanling',x:75,y:10,reveal:'march-yue'},
-    {id:'xu',name:'徐庆阵',side:'friendly',type:'infantry',formation:'block',count:48,front:'ford',x:51.6,y:21,reveal:'contact'},
+    {id:'xu',name:'徐庆阵',side:'friendly',type:'infantry',formation:'block',count:48,front:'yanling',x:74.4,y:28.5,reveal:'march-yue'},
     {id:'wang',name:'王彦 · 八字军',side:'friendly',type:'infantry',formation:'column',count:90,front:'yanling',x:76,y:14},
     {id:'han',name:'韩世忠部',side:'friendly',type:'infantry',formation:'block',count:86,morale:51,front:'changshe',x:44,y:18,labelY:-1.5},
     {id:'jin',name:'完颜挞懒部',side:'opposing',type:'elite',formation:'mounted',count:141,front:'changshe',x:49,y:14},
-    {id:'river-jin',name:'金军渡河部',side:'opposing',type:'elite',formation:'mounted',count:78,reveal:'contact',front:'ford',x:48,y:23},
+    {id:'river-jin',name:'金军渡河部',side:'opposing',type:'elite',formation:'mounted',count:78,reveal:'march-yue',front:'changshe',x:48,y:15.5},
     {id:'reserve',name:'蒲察鹘拔鲁部',side:'opposing',type:'elite',formation:'mounted',count:84,reveal:'lure',front:'ford',x:65,y:14}
   ],
   controls:[
@@ -170,13 +174,16 @@ window.atlasCampaignDemo={
       {kind:'front',front:'yanling',value:'岳飞受命调度'},{kind:'morale',unit:'yue',delta:5}]},
     {id:'march-yue',at:0,after:['conference'],signal:'yue',title:'马皋北上，岳飞先向临颍',detail:'李逵诈降递出消息，马皋等沿洧水北上，岳飞先向临颍方向调动。',people:'李逵、马皋、岳飞、完颜挞懒',source:'卷二第 66 章《决策》',effects:[
       {kind:'march',unit:'ma',front:'changge',x:47,y:4,duration:8},
-      {kind:'march',unit:'yue',front:'linying',x:64,y:34,duration:7}]},
+      {kind:'march',unit:'yue',front:'linying',x:64,y:34,duration:7},
+      {kind:'march',unit:'xu',front:'linying',x:64.4,y:35.5,duration:7}]},
     {id:'lure',at:0,after:['march-yue'],delay:2,title:'挞懒派蒲察鹘拔鲁去长葛',detail:'挞懒得到北路宋军动向，令蒲察鹘拔鲁赶往长葛设伏。挞懒仍守长社。',source:'卷二第 66 章《决策》',effects:[
       {kind:'march',unit:'reserve',front:'changge',x:45,y:3,duration:9},
       {kind:'front',front:'changge',value:'金军赴长葛设伏'}]},
     {id:'yue-turn',at:0,after:['lure'],arrived:'yue',title:'岳飞转兵长社',detail:'金骑已被引往长葛，岳飞折向长社。沿途举起烟号，王彦为先锋，赵玖率援军从鄢陵出发。',source:'卷二第 67 章《进军》',effects:[
       {kind:'march',unit:'emperor',front:'ford',x:61,y:17,duration:16},
       {kind:'march',unit:'yue',front:'ford',x:51.2,y:17,duration:6},
+      {kind:'march',unit:'xu',front:'ford',x:51.6,y:21,duration:6},
+      {kind:'march',unit:'river-jin',front:'ford',x:48,y:23,duration:6},
       {kind:'march',unit:'wang',front:'ford',x:54.8,y:10,duration:6}]},
     {id:'contact',at:0,after:['yue-turn'],arrived:'yue',title:'清潩水 · 金骑扑向徐庆阵',detail:'岳飞先渡的部队在西岸背桥列阵。金军骑兵选中徐庆所部，试图在宋军渡河未毕时打穿一阵。',source:'卷二第 68 章《来回》',effects:[
       {kind:'front',front:'ford',value:'交战中'},

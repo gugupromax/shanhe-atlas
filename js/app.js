@@ -6857,34 +6857,37 @@
     }
 
     _fitBandLabels() {
-      const cells = this._id('dynasty-bands').children;
-      const tickNodes = this._id('scrubber-ticks').children;
+      const cells = Array.from(this._id('dynasty-bands').children);
+      const ticks = Array.from(this._id('scrubber-ticks').children).slice(0, cells.length);
       const endTick = this._id('tick-present');
+      // Read label sizes together. Changing a band before measuring its neighbor
+      // forces the browser to lay out the timeline again for each measurement.
+      for (const cell of cells) cell.classList.remove('is-narrow', 'is-compact');
+      const compact = [];
+      const narrow = [];
+      for (const cell of cells) {
+        const label = cell.querySelector('.band-label');
+        if (label && label.scrollWidth > cell.clientWidth - 2) compact.push({cell, label});
+        else if (!label && cell.scrollWidth > cell.clientWidth + 1) narrow.push(cell);
+      }
       const maxRight = endTick ? endTick.getBoundingClientRect().left - 4 : Infinity;
       let lastRight = -Infinity;
-      for (let i = 0; i < cells.length; i++) {
-        const cell = cells[i];
-        cell.classList.remove('is-narrow', 'is-compact');
-        const lbl = cell.querySelector('.band-label');
-        if (lbl) {
-          if (lbl.scrollWidth > cell.clientWidth - 2) {
-            cell.classList.add('is-compact');
-            if (lbl.scrollWidth > cell.clientWidth - 2) {
-              cell.classList.remove('is-compact');
-              cell.classList.add('is-narrow');
-            }
-          }
-        } else if (cell.scrollWidth > cell.clientWidth + 1) {
-          cell.classList.add('is-narrow');
-        }
-        const tk = tickNodes[i];
-        if (tk) {
-          const rect = tk.getBoundingClientRect();
-          const hide = rect.left < lastRight + 6 || rect.right > maxRight;
-          tk.classList.toggle('is-hidden-tick', hide);
-          if (!hide) lastRight = rect.right;
-        }
+      const hiddenTicks = ticks.map(tick => {
+        const rect = tick.getBoundingClientRect();
+        const hide = rect.left < lastRight + 6 || rect.right > maxRight;
+        if (!hide) lastRight = rect.right;
+        return hide;
+      });
+
+      for (const {cell} of compact) cell.classList.add('is-compact');
+      for (const {cell, label} of compact) {
+        if (label.scrollWidth > cell.clientWidth - 2) narrow.push(cell);
       }
+      for (const cell of narrow) {
+        cell.classList.remove('is-compact');
+        cell.classList.add('is-narrow');
+      }
+      ticks.forEach((tick, index) => tick.classList.toggle('is-hidden-tick', hiddenTicks[index]));
     }
 
     _positionScrubberBubble(progress) {

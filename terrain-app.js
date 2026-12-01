@@ -42,6 +42,7 @@
   let areaOverlay=null,areaOverlayId=0;
   let adminLabelData=[],passLabelData=[],screenLabels=[],passGates=null;
   let battleSites=[],battleCastStage='siege',partySite=null;
+  let armyFrame=null;
   let partyProgress=0,followParty=false,partyCameraPending=false,lastPartyViewAt=0,partyViewTimer=null;
   let areaClickTimer;
   const passes = [
@@ -612,6 +613,8 @@
       $('fusion-unavailable').hidden=false;$('fusion-unavailable').dataset.reason='surface';$('fusion-unavailable').querySelector('p').textContent='原版地图贴图暂未载入。请返回平面地图继续查看，或重新载入页面。';
     },onBattleCast:(stage,progress,follow)=>{
       if(changsheAtlas)setBattleCast(stage,progress,follow);
+    },onBattleArmies:message=>{
+      if(changsheAtlas){armyFrame=message;partyCameraPending=followParty;dirty=true;}
     },onConfig:config=>{
       if(Number.isFinite(config.exaggeration)&&config.exaggeration!==exaggeration){clearTimeout(fusionHeightTimer);fusionHeightTimer=setTimeout(()=>{if(!geometry)return;$('exaggeration').value=config.exaggeration;updateHeight();},70);}
       if(config.view&&mapFrame){desired.theta=config.view==='east'?Math.PI/2:0;desired.phi=config.view==='top'?.012:config.view==='relief'||config.view==='east'?.7:.08;constrainDesired();dirty=true;}
@@ -899,9 +902,7 @@
   // Regional map symbols, measured in the same projected kilometres as the terrain.
   // Figures are literary map symbols anchored to a town vignette, not troop coordinates.
   const cityCast={
-    '长社':[['song-changshe','韩世忠 · 守城宋军'],['jin-changshe','挞懒 · 围城金军','jin']],
-    '鄢陵':[['yue','岳飞 · 鄢陵宋军']],
-    '南阳':[['song-nanyang','南阳守军'],['jin-nanyang','兀术 · 围城金军','jin']],
+    '南阳':[['song-nanyang','南阳守军']],
     '陕州':[['li','李彦仙 · 陕州守军'],['jin-west','金国西路军','jin']],
   };
   // These town anchors describe the literary journey at atlas scale.
@@ -924,6 +925,8 @@
     battleCastStage=stage;partyProgress=progress;followParty=follow;partyCameraPending=follow;
   }
   function partyCenter(){
+    const emperor=armyFrame?.units.find(unit=>unit.id==='emperor');
+    if(emperor&&mapFrame)return mapFrame.toWorld(emperor.lon,emperor.lat);
     const leg=partyLegs[battleCastStage];
     if(!leg)return null;
     const from=battleSites.find(site=>site.name===leg[0])?.label.point;
@@ -1042,18 +1045,18 @@
       group.add(site.siegeRing);
     }
     site.actors=[];
-    function addActor(id,title,side){
+    function addActor(id,title,side,unit){
       const royal=id==='zhao',jin=side==='jin',actor=new THREE.Group();
       // Match the character's original campaign type and formation. Generic town guards
       // use the same infantry block as Han Shizhong's defenders.
-      const type=royal?'light':jin?'elite':'infantry',formation=royal?'column':jin?'mounted':'block';
+      const type=unit?.type||(royal?'light':jin?'elite':'infantry'),formation=unit?.formation||(royal?'column':jin?'mounted':'block');
       const mounted=Boolean(window.atlasBattleUnits[type].mounted),recipe=window.ChangsheFigures;
       // Four riders identify the small travelling party at national map scale.
-      const slots=recipe.slots(formation,royal?2:undefined),scale=mounted?3.25:1.92;
-      const ox=royal?3.6:jin?-5.2:0,oz=royal?3.4:jin?1.3:0;
-      actor.name='ChangsheCast:'+id;
+      const slots=recipe.slots(formation,royal?2:undefined),scale=1.92;
+      const ox=unit||royal?0:jin?-5.2:0,oz=unit||royal?0:jin?1.3:0;
+      actor.name=(unit?'ChangsheArmy:':'ChangsheCast:')+id;
       actor.position.set(ox,0,oz);
-      const ground=(x,z)=>mounted&&!royal?terrainSurfaceHeight(point.x+ox+x,point.z+oz+z,1)-group.position.y:0;
+      const ground=(x,z)=>!royal&&!unit?terrainSurfaceHeight(point.x+ox+x,point.z+oz+z,1)-group.position.y:0;
       const palette={cloth:royal?'#882542':jin?'#285c66':'#a74635',wood:'#a78155',dark:'#342b27'};
       const batches={body:[],head:[],horse:[],'horse-head':[]};
       function collect(parts,x,z,foot,lead=false){
@@ -1075,7 +1078,7 @@
       const movingBatches=[];
       function actorParts(name,geometry,parts){
         const mesh=addParts(actor,name,geometry,parts);
-        if(royal)movingBatches.push({mesh,parts});
+        if(royal||unit)movingBatches.push({mesh,parts});
       }
       actorParts('garrison-figures',new THREE.BoxGeometry(),batches.body);
       actorParts('cast-heads',new THREE.SphereGeometry(.1,7,5),batches.head);
@@ -1086,6 +1089,7 @@
       group.add(actor);
       const caption=document.createElement('span');
       caption.className='battle-cast-caption '+(royal?'royal':jin?'jin':'song');caption.dataset.cast=id;
+      if(unit){delete caption.dataset.cast;caption.dataset.army=id;}
       caption.textContent=title;$('labels').append(caption);
       const labelZ=royal?slots[slots.length-1][1]*scale+.4:0;
       const actorLabel={el:caption,point:new THREE.Vector3(point.x+ox,
@@ -1093,30 +1097,74 @@
         cast:true,below:royal,show:false};
       screenLabels.push(actorLabel);
       const entry={id,title,actor,label:actorLabel};
-      if(royal){
+      if(royal||unit){
         // Four feet and one banner are sampled on the same DEM triangles as the ground.
         const feet=slots.map(([x,z])=>[x*scale,z*scale]).concat([[poleX,0]]);
         const levels=new Float64Array(feet.length);
-        let lastX,lastZ,lastParent;
-        entry.placeAt=(center)=>{
+        let lastX,lastZ,lastParent,lastSpread;
+        entry.placeAt=(center,spread=0)=>{
           const parent=actor.parent,wx=center.x+ox,wz=center.z+oz;
-          if(wx===lastX&&wz===lastZ&&parent===lastParent)return;
-          lastX=wx;lastZ=wz;lastParent=parent;
+          if(wx===lastX&&wz===lastZ&&parent===lastParent&&spread===lastSpread)return;
+          lastX=wx;lastZ=wz;lastParent=parent;lastSpread=spread;
           const wy=terrainSurfaceHeight(wx,wz,1);
           actor.position.set(wx-parent.position.x,wy-parent.position.y,wz-parent.position.z);
-          feet.forEach(([x,z],i)=>{levels[i]=terrainSurfaceHeight(wx+x,wz+z,1)-wy;});
+          feet.forEach(([x,z],i)=>{levels[i]=terrainSurfaceHeight(wx+x*(1+spread),wz+z*(1+spread),1)-wy;});
           for(const {mesh,parts} of movingBatches){
             const array=mesh.instanceMatrix.array;
-            for(let i=0;i<parts.length;i++)array[i*16+13]=parts[i][1]+levels[parts[i][7]];
+            for(let i=0;i<parts.length;i++){
+              const part=parts[i],foot=part[7];
+              array[i*16+12]=part[0]+feet[foot][0]*spread;
+              array[i*16+13]=part[1]+levels[foot];
+              array[i*16+14]=part[2]+feet[foot][1]*spread;
+            }
             mesh.instanceMatrix.needsUpdate=true;mesh.boundingSphere=null;
           }
-          actorLabel.point.set(wx,terrainSurfaceHeight(wx,wz+labelZ,1),wz+labelZ);
+          actorLabel.point.set(wx,terrainSurfaceHeight(wx,wz+labelZ,1)+(unit?scale:0),wz+labelZ);
         };
       }
-      site.actors.push(entry);
+      if(!unit)site.actors.push(entry);
+      return entry;
     }
     for(const entry of cityCast[name]||[])addActor(...entry);
     site.addParty=()=>addActor('zhao',partyScenes[battleCastStage][1],'song');
+    if(name==='长社'){
+      site.armies=new Map();
+      site.addArmy=unit=>addActor(unit.id,unit.name,unit.side==='opposing'?'jin':'song',unit);
+      site.addRivers=rivers=>rivers.map(({name,points,labelPoint})=>{
+        const curve=new THREE.CatmullRomCurve3(points.map(([lon,lat])=>xyz(lon,lat)));
+        const steps=(points.length-1)*12,vertices=[],indices=[];
+        for(let i=0;i<=steps;i++){
+          const p=curve.getPoint(i/steps),t=curve.getTangent(i/steps);
+          const halfWidth=.16/Math.hypot(t.x,t.z);
+          for(const side of [-1,1]){
+            const x=p.x+side*t.z*halfWidth,z=p.z-side*t.x*halfWidth;
+            vertices.push(x-group.position.x,terrainSurfaceHeight(x,z,1)+.04-group.position.y,z-group.position.z);
+          }
+          if(i){const k=2*i;indices.push(k-2,k-1,k,k,k-1,k+1);}
+        }
+        const geometry=new THREE.BufferGeometry();
+        geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+        geometry.setIndex(indices);
+        const river=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({
+          color:0x397b90,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2
+        }));
+        river.name='ChangsheRiver:'+name;
+        group.add(river);
+        const el=document.createElement('span');
+        el.className='battle-river-caption';el.dataset.river=name;
+        el.textContent=name+'（示意）';$('labels').append(el);
+        const label={el,point:xyz(...labelPoint,.06),cast:true,show:false};
+        screenLabels.push(label);
+        return label;
+      });
+      site.addPontoons=crossings=>{
+        const parts=crossings.map(([lon,lat],i)=>{
+          const p=xyz(lon,lat,.15).sub(group.position);
+          return [p.x,p.y,p.z,i===3?2.55:.74,.1,i===3?.26:.13,'#e8d3a3'];
+        });
+        return addParts(group,'ChangshePontoons',new THREE.BoxGeometry(),parts);
+      };
+    }
     markerGroup.add(group);
     return group;
   }
@@ -1137,10 +1185,41 @@
     const arrived=travelCenter&&partyProgress===1;
     const partyTitle=arrived?(battleCastStage==='journey'?'赵玖 · 赤心队｜抵鄢陵':'赵玖 · 赤心队｜抵长社一带'):sceneTitle;
     const relieved=battleCastStage==='relieved'||battleCastStage==='aftermath';
+    const fieldBattle=armyFrame?.events.includes('march-yue');
     for(const site of battleSites){
       if(show&&!site.model&&window.ChangsheFigures)site.model=createBattleCity(site);
       if(site.model)site.model.visible=show;
       if(show&&site.model&&site.name===partyTown)moveBattleParty(site);
+      if(site.armies&&armyFrame){
+        if(show&&!site.riverLabels&&armyFrame.rivers?.length)site.riverLabels=site.addRivers(armyFrame.rivers);
+        for(const label of site.riverLabels||[])label.show=show;
+        if(show&&fieldBattle&&!site.pontoons&&armyFrame.crossings?.length){
+          site.pontoons=site.addPontoons(armyFrame.crossings);
+        }
+        if(site.pontoons)site.pontoons.visible=show&&fieldBattle&&!armyFrame.events.includes('bridge-down');
+        for(const entry of site.armies.values()){entry.actor.visible=false;entry.label.show=false;}
+        if(show)for(const unit of armyFrame.units){
+          if(unit.id==='emperor')continue;
+          if(!site.armies.has(unit.id))site.armies.set(unit.id,site.addArmy(unit));
+          const entry=site.armies.get(unit.id);
+          const opacity=unit.opacity??1;
+          entry.actor.visible=opacity>0;entry.label.show=visibleWidth<115&&opacity>0;
+          if(opacity!==entry.opacity){
+            if(opacity<1&&!entry.fadeMaterial){
+              entry.fadeMaterial=entry.actor.children[0].material.clone();
+              for(const mesh of entry.actor.children)mesh.material=entry.fadeMaterial;
+            }
+            if(entry.fadeMaterial){
+              entry.fadeMaterial.opacity=opacity;
+              entry.fadeMaterial.transparent=opacity<1;
+              entry.fadeMaterial.depthWrite=opacity===1;
+            }
+            entry.label.el.style.opacity=String(opacity);
+            entry.opacity=opacity;
+          }
+          entry.placeAt(mapFrame.toWorld(unit.lon,unit.lat),unit.scatter*2);
+        }
+      }
       if(site.siegeRing){
         const besieged=site.name==='南阳'||!relieved;
         site.siegeRing.visible=show&&besieged;
@@ -1153,11 +1232,9 @@
       for(const entry of site.actors||[]){
         const {id,title,actor,label}=entry;
         if(show&&id==='zhao')entry.placeAt(travelCenter||site.label.point);
-        const shown=show&&!(id==='jin-changshe'&&relieved);
-        actor.visible=shown;
-        label.show=shown&&visibleWidth<115;
-        const caption=id==='zhao'?partyTitle:id==='song-changshe'&&relieved?'宋军 · 长社解围':
-          id==='yue'&&(battleCastStage==='reinforcing'||battleCastStage==='joined'||relieved)?'鄢陵宋军':title;
+        actor.visible=show;
+        label.show=show&&visibleWidth<115;
+        const caption=id==='zhao'?partyTitle:title;
         if(label.el.textContent!==caption){label.el.textContent=caption;label.width=undefined;}
       }
       // Keep a clear area beside the castle and flag for the clickable city name.

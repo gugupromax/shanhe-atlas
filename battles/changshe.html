@@ -8,11 +8,15 @@ aside{min-width:0;padding:12px;border-left:1px solid #b4ac94;display:flex;flex-d
 aside h2{font:700 19px SimSun,serif;margin:3px 0}#front-status,#units,#journal{margin:0;padding:0;list-style:none}#front-status li,#units li{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:3px 0;border-bottom:1px solid #d7ceb7}#units button{padding:2px 5px;text-align:left}.role{color:#4d5d50;font-size:12px}#journal{overflow:auto;min-height:115px;flex:1} #story{flex-shrink:0} #journal li{padding:5px 0;border-bottom:1px solid #d7ceb7}#journal li small{display:block;color:#4d5d50}footer{display:flex;align-items:center;gap:12px;justify-content:space-between}footer p{margin:0}.clock{min-width:65px;font-variant-numeric:tabular-nums}
 [hidden]{display:none!important}
 .terrain-pane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:430px;overflow:hidden}
-#national-atlas{display:block;width:100%;flex:1 1 0;min-height:clamp(300px,50vh,650px);border:0;background:#e6ddc8}
+.battle-map-stage{position:relative;flex:1 1 0;min-height:clamp(300px,50vh,650px);isolation:isolate;background:#e6ddc8}
+#national-atlas,#battle-map-preview{position:absolute;inset:0;width:100%;height:100%;border:0}
+#battle-map-preview{z-index:1;object-fit:cover;pointer-events:none;background:#e6ddc8}
+#battle-map-preview[src*="-base.webp"]{object-fit:contain}
+#battle-map-status{position:absolute;z-index:2;bottom:12px;left:12px;right:12px;display:flex;align-items:center;gap:8px;width:fit-content;max-width:calc(100% - 24px);margin:0;padding:5px 8px;background:#faf3e5;color:#31473c;border:1px solid #b0aa93;border-radius:4px;font-size:12px}
 #map-brief{padding:10px 14px;background:#edf0e7;color:#263e37;border-top:1px solid #b5bdaa}
 #west-note{margin:0;padding:10px 14px;color:#514534;background:#f7ecd5;border-top:1px solid #cbbd9b}
 #polity-legend{padding:4px 14px;color:#344b43;background:#f6f2e8;border-top:1px solid #c8c7b6}
-.terrain-pane:has(#situation-intro:not([hidden])) #national-atlas{min-height:clamp(430px,70vh,800px)}
+.terrain-pane:has(#situation-intro:not([hidden])) .battle-map-stage{min-height:clamp(430px,70vh,800px)}
 @media(max-width:760px){
  header,footer{align-items:start;flex-direction:column}
  .board{grid-template-columns:1fr}
@@ -51,7 +55,7 @@ aside h2{font:700 19px SimSun,serif;margin:3px 0}#front-status,#units,#journal{m
 #situation-close{min-height:40px;margin-top:8px}
 @media(max-width:700px){
  .layout:has(#situation-intro:not([hidden]) #intro-choices:not([hidden])) header .views,.layout:has(#situation-intro:not([hidden])) footer{display:none}
- .terrain-pane:has(#situation-intro:not([hidden])) #national-atlas{height:260px;min-height:260px;flex:none}
+ .terrain-pane:has(#situation-intro:not([hidden])) .battle-map-stage{height:260px;min-height:260px;flex:none}
  #situation-intro{position:relative;inset:auto;width:100%;max-height:none;overflow:visible;padding:12px 14px 0;font-size:14px;box-shadow:none}
  #situation-intro h2{font-size:20px}.intro-actions button{flex:1 1 auto}
 }
@@ -64,7 +68,11 @@ aside h2{font:700 19px SimSun,serif;margin:3px 0}#front-status,#units,#journal{m
   <button type="button" data-atlas-view="shanzhou" aria-pressed="false">关陕·陕州</button>
 </div></header>
 <div class="board details-hidden"><div class="terrain-pane">
+<div class="battle-map-stage">
+<img id="battle-map-preview" src="../assets/changshe-1128-base.webp?v=e9b3a465" data-near-src="../assets/changshe-1128-near.webp?v=6bf66280" alt="1128 年战役地图预览" fetchpriority="high">
 <iframe id="national-atlas" class="is-active" title="山河图集 · 1128 年全国地图与长社战场" src="../index.html?embed=1&amp;lock=1&amp;year=1128&amp;terrain=3d&amp;battle=changshe"></iframe>
+<div id="battle-map-status"><span id="battle-map-status-text" role="status">1128 年地图预览 · 正在载入可操作的地图</span><button id="battle-map-retry" type="button" hidden>重试地图</button></div>
+</div>
 <div id="polity-legend" class="situation-key" role="group" aria-label="1128 年疆域图例"><span><i class="song-key"></i>南宋</span><span><i class="jin-key"></i>金</span></div>
 <button id="intro-open" type="button" hidden>战前局势</button>
 <section id="situation-intro" aria-labelledby="intro-title" hidden>
@@ -115,4 +123,4 @@ aside h2{font:700 19px SimSun,serif;margin:3px 0}#front-status,#units,#journal{m
       <form method="dialog"><button autofocus>返回战场</button></form>
     </section>
   </div>
-</dialog><script src="battle-units.js?v=74dad7d8"></script><script src="campaign-state.js?v=36d1f360"></script><script src="campaign-changshe-config.js?v=f2dab002"></script><script src="campaign-demo.js?v=b59f44c9"></script></body></html>
+</dialog><script src="battle-units.js?v=74dad7d8"></script><script src="campaign-state.js?v=36d1f360"></script><script src="campaign-changshe-config.js?v=e0626c7d"></script><script src="campaign-demo.js?v=0322ecdf"></script></body></html>

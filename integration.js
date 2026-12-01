@@ -90,6 +90,9 @@
     let overviewCamera;
     const flatTowns = [];
     let battleCastStage = 'siege', battleProgress = 0, followParty = false, flatParty;
+    let latestArmies;
+    let battleRivers = [], flatRivers;
+    const flatArmies = new Map();
     const travelTowns = {journey:['nanyang','yanling'], reinforcing:['yanling','changshe']};
     const partyCaptions = {
       siege:['nanyang','赵玖 · 赤心队'], journey:['nanyang','赵玖 · 赤心队赴鄢陵途中'],
@@ -100,6 +103,8 @@
     function travelPoint() {
       const leg = travelTowns[battleCastStage];
       if (!leg) return null;
+      const party = latestArmies?.units.find(unit => unit.id === 'emperor');
+      if (party) return app.projector.toScreen(party.lon,party.lat);
       const from = flatTowns.find(town => town.key === leg[0]).point;
       const to = flatTowns.find(town => town.key === leg[1]).point;
       return [from[0] + (to[0] - from[0]) * battleProgress,
@@ -180,6 +185,12 @@
       const { x, y, w, h } = app.camera;
       const scale = Math.min(width / w, height / h);
       const viewWidthKm = width / scale / app.projector.scale * KM_PER_DEGREE;
+      if (flatRivers) {
+        flatRivers.style.display = viewWidthKm <= 200 ? '' : 'none';
+        flatRivers.setAttribute('viewBox', [x,y,w,h].join(' '));
+        flatRivers.style.fontSize = (12/scale)+'px';
+      }
+      positionFlatArmies(width, height, scale, viewWidthKm);
       const travelling = travelPoint();
       flatParty.hidden = true;
       if (travelling) {
@@ -213,6 +224,65 @@
           break;
         }
       }
+    }
+    function positionFlatArmies(width, height, scale, viewWidthKm) {
+      if (!latestArmies) return;
+      const camera = app.camera;
+      const visible = new Set();
+      for (const unit of latestArmies.units) {
+        if (unit.id === 'emperor' || viewWidthKm > 200) continue;
+        const [x,y] = app.projector.toScreen(unit.lon,unit.lat);
+        const left = (width-camera.w*scale)/2+(x-camera.x)*scale;
+        const top = (height-camera.h*scale)/2+(y-camera.y)*scale;
+        if (left<0 || left>width || top<0 || top>height) continue;
+        visible.add(unit.id);
+        let marker = flatArmies.get(unit.id);
+        if (!marker) {
+          marker = doc.createElement('span');
+          marker.className = 'changshe-army-marker';
+          marker.dataset.side = unit.side;
+          marker.textContent = unit.name;
+          flatParty.parentNode.append(marker);
+          flatArmies.set(unit.id,marker);
+        }
+        marker.hidden = false;
+        marker.style.opacity = String(unit.opacity ?? 1);
+        marker.style.left = left+'px';
+        marker.style.top = top+'px';
+      }
+      for (const [id, marker] of flatArmies) if (!visible.has(id)) marker.hidden = true;
+    }
+    function setBattleRivers(rivers) {
+      const coord = point => Array.isArray(point) && point.length === 2 && point.every(finite);
+      if (!Array.isArray(rivers) || rivers.length > 8 || !rivers.every(river => river &&
+          typeof river.name === 'string' && coord(river.labelPoint) && Array.isArray(river.points) &&
+          river.points.length >= 2 && river.points.length <= 256 && river.points.every(coord))) return;
+      battleRivers = rivers;
+      if (latestArmies) {
+        latestArmies.rivers = rivers;
+        if (ready) post(latestArmies);
+      }
+      const svg = tag => doc.createElementNS('http://www.w3.org/2000/svg',tag);
+      if (!flatRivers) {
+        flatRivers = svg('svg');
+        flatRivers.classList.add('changshe-rivers');
+        flatParty.parentNode.prepend(flatRivers);
+      }
+      flatRivers.replaceChildren();
+      for (const {name,points,labelPoint} of rivers) {
+        const line = svg('polyline');
+        line.dataset.river = name;
+        line.setAttribute('points',points.map(coord => app.projector.toScreen(...coord).join(',')).join(' '));
+        const label = svg('text');
+        const [x,y] = app.projector.toScreen(...labelPoint);
+        label.dataset.river = name;
+        label.setAttribute('x',x);
+        label.setAttribute('y',y);
+        if (name === '浊潩水') label.setAttribute('text-anchor','end');
+        label.textContent = name+'（示意）';
+        flatRivers.append(line,label);
+      }
+      positionFlatTowns();
     }
     let active = false;
     let ready = false, surfaceBitmaps = false, baseDrawAck = false, detailTextureLimit = 3072;
@@ -335,6 +405,19 @@
         clearTimeout(startupTimer);
         status.classList.remove('is-visible');
       }
+      if (parentBattle) reportBattleDisplay();
+    }
+    let reportedBattleDisplay;
+    function reportBattleDisplay() {
+      const flat = app.year === 1128 && app.lastRenderedSnap &&
+        !app.svg.classList.contains('is-awaiting-snapshot') &&
+        app.grpPolities.querySelector('path[data-polity-title="南宋"]') &&
+        app.grpPolities.querySelector('path[data-polity-title="金"]');
+      const state = presented ? 'terrain' : flat ? (active ? 'flat' : 'fallback') :
+        active ? 'loading' : 'waiting-flat';
+      if (state === reportedBattleDisplay) return;
+      reportedBattleDisplay = state;
+      root.parent.postMessage({type:'atlas-changshe-display',state},parentOrigin);
     }
     function failTerrain(message) {
       // Losing the WebGL context can also happen while the user is viewing the flat map.
@@ -569,7 +652,10 @@
       queued = true;
       requestAnimationFrame(() => {
         queued = false;
-        if (parentBattle) positionFlatTowns();
+        if (parentBattle) {
+          positionFlatTowns();
+          reportBattleDisplay();
+        }
         // A native atlas flight can update its camera every frame. Transmit its settled destination.
         if (!app.flyRaf) sync(pendingReason);
       });
@@ -653,6 +739,7 @@
         else armTerrainStartup(ready ? 'map' : 'terrain');
       }
       if (active && !keepOrientation) configure();
+      if (parentBattle) reportBattleDisplay();
     }
     doc.getElementById('fusion-flat').addEventListener('click', () => setMode(false));
     doc.getElementById('fusion-3d').addEventListener('click', () => setMode(true));
@@ -727,13 +814,15 @@
         surfaceBaseKey = ''; surfaceBasePendingId = -1; surfaceKey = ''; surfaceRequest++; surfaceGeneration++;
         configure();
         if (parentBattle) post({ type:'battle-cast', stage:battleCastStage, progress:battleProgress, follow:followParty });
+        if (parentBattle && latestArmies) post(latestArmies);
         sync('activate', true);
       } else if (message.type === 'surface-applied' && message.quality === 'base' && message.sceneKey === lastSceneKey && message.renderId === surfaceBasePendingId) {
         surfaceBaseKey = message.sceneKey;
-        if (active && !presented) presentTerrain(true);
+        if (active && !presented && (!parentBattle || !baseDrawAck)) presentTerrain(true);
         if (active && baseDrawAck) armTerrainStartup('apply');
       } else if (message.type === 'surface-drawn' && active && baseDrawAck && message.sceneKey === lastSceneKey &&
                  surfaceBaseKey === lastSceneKey && message.renderId === surfaceBasePendingId) {
+        if (parentBattle && !presented) presentTerrain(true);
         clearTimeout(startupTimer);
         surfaceBasePendingId = -1;
         surfaceKey = '';
@@ -827,6 +916,15 @@
         if (event.source !== root.parent || event.origin !== root.location.origin) return;
         if (event.data?.type === 'atlas-changshe-map') changeBattleView(event.data.mode, event.data.refocus === true, event.data.follow === true);
         else if (event.data?.type === 'atlas-changshe-cast') updateBattleCast(event.data.stage,event.data.progress,event.data.follow);
+        else if (event.data?.type === 'atlas-changshe-rivers') setBattleRivers(event.data.rivers);
+        else if (event.data?.type === 'atlas-changshe-armies') {
+          if (!Array.isArray(event.data.units) || event.data.units.length > 128 ||
+              !event.data.units.every(unit => unit && typeof unit.id === 'string' && finite(unit.lon) && finite(unit.lat))) return;
+          latestArmies = {...event.data, type:'battle-armies', rivers:battleRivers};
+          if (ready) post(latestArmies);
+          if (!presented) positionFlatTowns();
+        }
+        else if (event.data?.type === 'atlas-changshe-retry' && !active) setMode(true, undefined, true);
       });
       positionFlatTowns();
       if (params.get('terrain') === '3d') setMode(true);

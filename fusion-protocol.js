@@ -72,6 +72,11 @@
           ...(bitmap?{bitmap}:{url:message.url}),bounds:bounds.slice()});
       }else if(message.type==='surface-error' && typeof handlers.onSurfaceError==='function'){
         if(typeof message.sceneKey==='string')handlers.onSurfaceError(message.sceneKey);
+      }else if(message.type==='battle-armies'){
+        if(Number.isFinite(message.time)&&Array.isArray(message.events)&&Array.isArray(message.units)&&message.units.length<=128&&
+          message.units.every(unit=>unit&&typeof unit.id==='string'&&Number.isFinite(unit.lon)&&Number.isFinite(unit.lat))){
+          handlers.onBattleArmies?.(message);
+        }
       }else if(message.type==='battle-cast'){
         const progress=message.progress===undefined?0:message.progress;
         if(['siege','journey','yanling','reinforcing','joined','relieved','aftermath'].includes(message.stage)&&
