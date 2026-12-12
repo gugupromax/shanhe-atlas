@@ -40,6 +40,26 @@ async function runSearchRuntimeSuite(ctx) {
   const cssSrc = rawCssSrc.replace(/\r\n?/g, '\n');
   const appCode = rawAppCode.replace(/\r\n?/g, '\n');
 
+  assert.deepStrictEqual(Array.from(ctrl._matchEraResults('前2年'), hit => hit.year), [-2]);
+  for (const [query, era, year] of [
+    ['开元年', '开元', 713],
+    ['唐开元年', '开元', 713],
+    ['建元年', '建元', -140],
+    ['开元元年', '开元', 713],
+    ['Zhenguan 5', '贞观', 631],
+    ['元寿二年', '元寿', -1],
+    ['元始元年', '元始', 1],
+  ]) {
+    const hits = ctrl._matchEraResults(query);
+    assert(hits.some(hit => hit.year === year) && hits.every(hit => hit.titleZh.includes(era)), query);
+  }
+  assert.strictEqual(ctrl._matchEraResults('元寿三年').length, 0);
+  assert.strictEqual(ctrl._parseYearList('元寿三年').length, 0);
+  assert(ctrl._matchEraResults('梁武帝').some(hit => hit.year === 502 && hit.score === 122));
+  for (const query of ['贞观十十年', '贞观十一二年']) {
+    assert.strictEqual(ctrl._matchEraResults(query).length, 0, query);
+  }
+
   // These seats are attested by the contributed 741 slice. Adjacent years
   // share a territory snapshot, so query them alternately on the same controller.
   for (const [name, english] of [['蓝田县', 'Lantian County'], ['泾阳县', 'Jingyang County']]) {

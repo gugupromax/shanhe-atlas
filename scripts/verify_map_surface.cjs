@@ -83,17 +83,24 @@ class Style {
   constructor(values = {}) { this.values = { ...values }; }
   setProperty(k, v, priority) { this.values[k] = String(v); if (priority) this.values[k + '!'] = priority; }
   getPropertyValue(k) { return this.values[k] || ''; }
+  removeProperty(k) { delete this.values[k]; delete this.values[k + '!']; }
 }
 class Node {
   constructor(tagName, attrs = {}, children = []) {
     this.tagName = tagName; this.attrs = { ...attrs }; this.children = children; this.style = new Style();
-    this.classList = { remove: name => { this.attrs.class = (this.attrs.class || '').split(/\s+/).filter(x => x !== name).join(' '); } };
+    this.classList = {
+      contains: name => (this.attrs.class || '').split(/\s+/).includes(name),
+      add: name => { if (!this.classList.contains(name)) this.attrs.class = [this.attrs.class, name].filter(Boolean).join(' '); },
+      remove: name => { this.attrs.class = (this.attrs.class || '').split(/\s+/).filter(x => x !== name).join(' '); },
+    };
     this.children.forEach(n => { n.parentNode = this; });
   }
   get firstChild() { return this.children[0] || null; }
+  get localName() { return this.tagName; }
+  get id() { return this.attrs.id; }
   get attributes() { return Object.entries(this.attrs).map(([name, value]) => ({ name, value })); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
-  getAttribute(k) { return this.attrs[k] || null; }
+  getAttribute(k) { return this.attrs[k] ?? null; }
   getAttributeNS(ns, k) { return this.getAttribute('xlink:' + k); }
   removeAttribute(k) { delete this.attrs[k]; }
   removeAttributeNS(ns, k) { this.removeAttribute('xlink:' + k); }
@@ -102,6 +109,7 @@ class Node {
     const index = before ? this.children.indexOf(before) : this.children.length;
     this.children.splice(index, 0, node);
   }
+  appendChild(node) { this.insertBefore(node, null); }
   remove() { if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); }
   cloneNode() {
     const copy = new Node(this.tagName, this.attrs, this.children.map(n => n.cloneNode(true)));
@@ -113,6 +121,13 @@ class Node {
     const nodes = this.children.flatMap(n => [n, ...n.querySelectorAll('*')]);
     const hasClass = (node, name) => (node?.attrs.class || '').split(/\s+/).includes(name);
     return nodes.filter(n => tags.some(t => {
+      if (t === '#grp-prefectures .prefecture-shape:not(.is-traced)') {
+        return n.parentNode?.attrs.id === 'grp-prefectures' &&
+          hasClass(n, 'prefecture-shape') && !hasClass(n, 'is-traced');
+      }
+      if (t === '.settlement-node.is-admin-prefecture') {
+        return hasClass(n, 'settlement-node') && hasClass(n, 'is-admin-prefecture');
+      }
       if (t === '#grp-map-area .is-boundary-guide') return hasClass(n, 'is-boundary-guide') && n.parentNode?.attrs.id === 'grp-map-area';
       if (t === '#grp-settlements .pass-gate-icon') return hasClass(n, 'pass-gate-icon');
       if (t === '#grp-settlements .settlement-node.is-pass > text.name') {
@@ -128,6 +143,7 @@ class Node {
       if (t === '#grp-settlements .is-county .dot') {
         return hasClass(n, 'dot') && hasClass(n.parentNode, 'is-county');
       }
+      if (/^\.[\w-]+$/.test(t)) return hasClass(n, t.slice(1));
       return t === '*' || (t[0] === '#' ? n.attrs.id === t.slice(1) : n.tagName === t);
     }));
   }
@@ -136,7 +152,8 @@ class Node {
 }
 
 function fixture(page = base, documentUrl = page) {
-  let fetchCount = 0, revoked = 0, serialized = null, imageFails = false, canvasFails = false, contextMode = 'person';
+  let fetchCount = 0, revoked = 0, canvasFills = 0, serialized = null;
+  let imageFails = false, canvasFails = false, contextMode = 'person';
   const rootCss = Object.assign(new Style({ '--water-fill': '#d6e0de', '--serif-stack': 'SimSun, serif' }),
     { 0: '--water-fill', 1: '--serif-stack', length: 2, fontFamily: 'SimSun, serif' });
   // Modern CSSStyleRule exposes cssRules even when it has no nested rules.
@@ -167,7 +184,7 @@ function fixture(page = base, documentUrl = page) {
     createElementNS: (ns, tag) => new Node(tag),
     createElement(tag) {
       assert.equal(tag, 'canvas');
-      return { getContext: () => ({ fillRect() {}, drawImage() {} }),
+      return { getContext: () => ({ fillRect() { canvasFills++; }, drawImage() {} }),
         toDataURL: () => { if (canvasFails) throw new Error('tainted fixture'); return 'data:image/png;base64,AA=='; } };
     },
   };
@@ -198,16 +215,32 @@ function fixture(page = base, documentUrl = page) {
     FileReader: class { readAsDataURL() { this.result = 'data:image/webp;base64,AA=='; this.onload(); } },
     Blob: class {},
     URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL: () => { revoked++; } },
-    XMLSerializer: class { serializeToString(node) { serialized = node; return '<svg/>'; } },
+    XMLSerializer: class {
+      serializeToString(node) {
+        serialized = node;
+        const values = item => [item.tagName, item.attrs, item.style.values, item.textContent, item.children.map(values)];
+        return JSON.stringify(values(node));
+      }
+    },
     Image: class { set src(value) { if (imageFails) this.onerror(); else this.onload(); } },
   };
   const svg = new Node('svg', { id: 'atlas-svg', class: 'terrain-active is-camera-moving', viewBox: '200 100 300 200' }, [
     new Node('defs', {}, [new Node('clipPath', { id: 'prefecture-clip' })]),
+    new Node('rect', { id: 'ocean-bg' }),
     new Node('g', { id: 'camera-rig', transform: 'translate(30 20) scale(2)' }, [
-      new Node('image', { id: 'terrain-relief-img', href: 'assets/terrain_relief.webp' }),
-      new Node('image', { id: 'deferred', 'data-href': 'assets/not-loaded.webp' }),
-      new Node('g', { id: 'grp-rivers', class: 'is-hidden' }, [new Node('path', { d: 'M1 2L3 4' })]),
+      new Node('g', { id: 'grp-terrain' }, [
+        new Node('image', { id: 'terrain-relief-img', href: 'assets/terrain_relief.webp' }),
+        new Node('image', { id: 'deferred', 'data-href': 'assets/not-loaded.webp' }),
+        new Node('g', { id: 'grp-paleo-sea' }),
+      ]),
+      new Node('g', { id: 'grp-rivers', class: 'is-hidden' }, [new Node('path', { d: 'M1 2L3 4', id: 'river' })]),
       new Node('g', { id: 'grp-polities' }, [new Node('path', { class: 'polity-shape is-hovered', d: 'M0 0L1 1Z', onclick: 'bad()' })]),
+      new Node('g', { id: 'grp-prefectures' }, [
+        new Node('path', { id: 'pref-hit-area', class: 'prefecture-shape is-hovered' }),
+        new Node('path', { id: 'pref-traced', class: 'prefecture-shape is-traced' }),
+        new Node('path', { id: 'pref-mesh', class: 'prefecture-boundary-mesh' }),
+      ]),
+      new Node('g', { id: 'grp-tang741-circuit-guides' }, [new Node('path', { id: 'guide' })]),
       new Node('g', { id: 'grp-region-labels' }, [new Node('text', {id:'region-label'})]),
       new Node('g', { id: 'grp-map-area' }, [new Node('g', { id: 'map-area-focus' }),
         new Node('path', {id:'selection-guide',class:'is-boundary-guide'}), new Node('path', {id:'selection-shape'})]),
@@ -227,7 +260,9 @@ function fixture(page = base, documentUrl = page) {
         ]),
       ]),
       new Node('g', { id: 'grp-corridors' }),
-      new Node('g', { id: 'grp-milestones', class: 'is-hidden' }),
+      new Node('g', { id: 'grp-milestones', class: 'is-hidden' }, [
+        new Node('circle', { id: 'event-pulse', class: 'ev-ring' }),
+      ]),
       new Node('g', { id: 'grp-journey' }, [new Node('text', {}, [])]),
       new Node('script'),
     ]),
@@ -235,7 +270,8 @@ function fixture(page = base, documentUrl = page) {
   svg.ownerDocument = doc;
   svg.querySelector('#grp-journey').children[0].textContent = '苏轼 · 黄州';
   return { svg, doc, exporter: surface.create({ app: { projector }, svg }),
-    get fetchCount() { return fetchCount; }, get revoked() { return revoked; }, get clone() { return serialized; },
+    get fetchCount() { return fetchCount; }, get revoked() { return revoked; }, get canvasFills() { return canvasFills; },
+    get clone() { return serialized; },
     failImage() { imageFails = true; }, failCanvas() { canvasFails = true; },
     setContext(value) { contextMode = value; } };
 }
@@ -273,6 +309,10 @@ function fixture(page = base, documentUrl = page) {
   assert.ok(f.svg.querySelector('#map-area-focus'));
   assert.equal(f.clone.querySelector('#map-area-focus'), null, 'temporary county focus must not be baked into the terrain');
   assert.equal(f.clone.querySelector('#grp-rivers').getAttribute('class'), 'is-hidden');
+  assert.ok(f.svg.querySelector('#pref-hit-area'), 'clickable prefecture remains in the original SVG');
+  assert.equal(f.clone.querySelector('#pref-hit-area'), null, 'unpainted hit area is excluded from the texture');
+  assert.ok(f.clone.querySelector('#pref-traced') && f.clone.querySelector('#pref-mesh'));
+  assert.equal(f.clone.querySelector('#event-pulse'), null, 'screen animation must not reach the raster');
   assert.equal(f.clone.getAttribute('lang'), 'en');
   for (const [id, opacity, display] of [['grp-settlements', '0.25', 'inline'],
     ['grp-corridors', '0.22', 'inline'], ['grp-milestones', '0.14', 'none']]) {
@@ -343,6 +383,41 @@ function fixture(page = base, documentUrl = page) {
   for (const id of ['pass-icon','pass-label','county-dot','county-label']) assert.equal(f.clone.querySelector('#' + id), null);
   assert.ok(f.svg.querySelector('#pass-icon') && f.svg.querySelector('#pass-label'), 'preserve the original 2D gate');
   assert.equal(f.fetchCount, 1, 'local image reads must be cached');
+  const layered = fixture();
+  const ground = { ...request, layer: 'ground', screenAdmin: true, screenPasses: true };
+  const stage = new Node('div', {}, [layered.svg]);
+  await layered.exporter.render(ground);
+  const groundArt = layered.clone;
+  for (const id of ['pref-mesh', 'guide', 'prefecture-dot', 'region-label', 'river']) {
+    assert.equal(groundArt.querySelector('#' + id), null, id + ' must not be baked into the fixed ground artwork');
+  }
+  assert.ok(groundArt.querySelector('#grp-polities') && groundArt.querySelector('#grp-paleo-sea'));
+  layered.svg.classList.remove('terrain-active');
+  layered.svg.querySelector('#grp-terrain').classList.add('is-hidden');
+  layered.svg.querySelector('#grp-prefectures').classList.add('is-hidden');
+  await layered.exporter.render(ground);
+  assert.ok(layered.clone.classList.contains('terrain-active'));
+  assert.ok(layered.clone.querySelector('#terrain-relief-img'));
+  assert.ok(!layered.clone.querySelector('#grp-terrain').classList.contains('is-hidden'));
+  assert.equal(layered.revoked, 1, 'disabling flat relief and prefectures leaves the normalized ground texture identical');
+  assert.equal(stage.children.length, 1, 'stroke measurement removes its temporary clone');
+  assert.ok(layered.svg.querySelector('#grp-terrain').classList.contains('is-hidden'));
+  assert.ok(!layered.svg.classList.contains('terrain-active'));
+  await layered.exporter.render({ ...ground, layer: 'prefectures' });
+  assert.ok(layered.clone.querySelector('#pref-mesh') && layered.clone.querySelector('#prefecture-dot'));
+  assert.ok(layered.clone.querySelector('#guide') && layered.clone.querySelector('#prefecture-clip'));
+  assert.ok(!layered.clone.querySelector('#grp-prefectures').classList.contains('is-hidden'));
+  for (const id of ['grp-polities', 'region-label', 'prefecture-label', 'terrain-relief-img', 'ocean-bg', 'river']) {
+    assert.equal(layered.clone.querySelector('#' + id), null, id + ' is outside the prefecture artwork');
+  }
+  await layered.exporter.render({ ...ground, layer: 'hydro' });
+  assert.ok(layered.clone.querySelector('#river'));
+  assert.ok(!layered.clone.querySelector('#grp-rivers').classList.contains('is-hidden'));
+  for (const id of ['grp-polities', 'pref-mesh', 'terrain-relief-img', 'ocean-bg']) {
+    assert.equal(layered.clone.querySelector('#' + id), null, id + ' is outside the hydro artwork');
+  }
+  assert.equal(layered.canvasFills, 1, 'only ground output fills its canvas; feature artwork retains alpha');
+  assert.equal(layered.fetchCount, 1, 'feature artwork needs no relief downloads');
   f.svg.querySelector('#terrain-relief-img').setAttribute('href', 'https://example.com/map.png');
   await assert.rejects(f.exporter.render(request), /拒绝/);
   assert.equal(f.fetchCount, 1, 'remote URLs must never reach fetch');
@@ -352,5 +427,33 @@ function fixture(page = base, documentUrl = page) {
   const canvas = fixture(); canvas.failCanvas();
   await assert.rejects(canvas.exporter.render(request), /tainted fixture/);
   assert.equal(canvas.revoked, 1);
+  const cached = fixture();
+  const rasters = [];
+  cached.doc.defaultView.createImageBitmap = async canvas => {
+    rasters.push(canvas);
+    return {};
+  };
+  const bitmapRequest = { ...request, bitmap: true };
+  const first = await cached.exporter.render(bitmapRequest);
+  const rivers = cached.svg.querySelector('#grp-rivers');
+  rivers.removeAttribute('class');
+  await cached.exporter.render(bitmapRequest);
+  rivers.setAttribute('class', 'is-hidden');
+  cached.svg.querySelector('#event-pulse').setAttribute('r', 10);
+  const restored = await cached.exporter.render(bitmapRequest);
+  assert.equal(cached.revoked, 2, 'returning to the exact layer state avoids a new SVG rasterization');
+  assert.equal(rasters[2], rasters[0], 'reuse the source canvas');
+  assert.notEqual(rasters[0], rasters[1], 'different layer states need different raster content');
+  assert.notEqual(restored.bitmap, first.bitmap, 'transferred bitmaps must have separate lifetimes');
+  await cached.exporter.render({ ...bitmapRequest, bounds: [67, 14, 142, 55] });
+  assert.equal(cached.revoked, 3, 'a different view does not reuse a stale raster');
+  const limited = fixture();
+  const large = { bounds: [70, 14, 122, 55], width: 4096 };
+  await limited.exporter.render(large);
+  limited.doc.documentElement.setAttribute('lang', 'zh');
+  await limited.exporter.render(large);
+  limited.doc.documentElement.setAttribute('lang', 'en');
+  await limited.exporter.render(large);
+  assert.equal(limited.revoked, 3, 'raster cache evicts large frames to stay within budget');
   console.log('PASS: original Mercator bounds/aspect, 4096 cap, local and published project assets/cache, SVG clone/state/fonts/CSS/strokes, export errors and blob cleanup. Pixel rendering requires browser validation.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

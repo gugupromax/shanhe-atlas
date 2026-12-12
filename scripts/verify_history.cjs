@@ -9,7 +9,31 @@ const phaseKeys = new Set(periods.flatMap(d => d.phases?.length ? d.phases.map(p
 assert.deepEqual(new Set(data.snapshotKeys),phaseKeys);
 assert.equal(data.snapshotKeys.length,phaseKeys.size);
 assert.equal(data.periods.length,17);assert.equal(data.metadata.layers.join(','),'polity');assert.ok(!data.snapshotKeys.includes('s_prc'));
-for(let y=-403;y<=2026;y++){if(!y){assert.equal(core.findFrame(data,y),null);continue;}const frame=core.findFrame(data,y);assert.ok(frame,'no frame '+y);assert.ok(y>=frame.from&&y<=frame.to);if(y>=1949)assert.ok(frame.modern);else assert.ok(data.snapshotKeys.includes(frame.snapshot));}
+for (const period of data.periods) {
+  for (const phase of period.phases) {
+    assert.ok(phase.from >= period.from && phase.from <= phase.to && phase.to <= period.to,
+      `Phase ${phase.snapshot} extends beyond ${period.key}`);
+  }
+}
+for (let year = -403; year <= 2026; year++) {
+  const frame = core.findFrame(data, year);
+  if (year === 0) {
+    assert.equal(frame, null);
+    continue;
+  }
+  assert.ok(frame && year >= frame.from && year <= frame.to, `No covering frame in ${year}`);
+  const periods = data.periods.filter(period => period.from <= year && year <= period.to);
+  if (year >= 1949) {
+    assert.equal(periods.length, 0, `Historical and modern periods overlap in ${year}`);
+    assert.ok(frame.modern);
+  } else {
+    assert.equal(periods.length, 1, `Expected one period in ${year}`);
+    const phases = periods[0].phases.filter(phase => phase.from <= year && year <= phase.to);
+    assert.equal(phases.length, 1, `Expected one phase in ${year}`);
+    assert.equal(frame.snapshot, phases[0].snapshot);
+    assert.ok(data.snapshotKeys.includes(frame.snapshot));
+  }
+}
 assert.equal(core.findFrame(data,-221).title,'秦');assert.equal(core.findFrame(data,-222).title,'战国');assert.equal(core.findFrame(data,618).title,'唐');assert.equal(core.findFrame(data,617).title,'隋');assert.ok(core.findFrame(data,1949).modern);assert.equal(core.findFrame(data,2027),null);
 for (const [year, expected] of [[1937,'s_roc'], [1938,'s_roc_1938'], [1944,'s_roc_1938'], [1945,'s_roc_c']]) {
   assert.equal(core.findFrame(data, year).snapshot, expected, 'War of Resistance boundary at ' + year);

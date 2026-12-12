@@ -38,6 +38,7 @@
   if(changsheAtlas)$('coordinate').hidden=true;
   let fusion=null,fusionState=null,fusionActive=!embedded,fusionLocations=[],fusionLayers={},fusionPaintedKey=null,fusionViewKey='',fusionHeightTimer=null,fusionViewTimer=null,fusionStarted=false;
   let atlasSurface=null,surfaceSceneKey='',surfaceBaseId=-1,surfaceDetailId=-1,surfaceLoads=0,pendingSurfaceDetail=null,pendingBaseDraw=null;
+  let overlayRenderIds=new Map(),fusionLayered=false;
   let tangTiles=null,tangTileJob=0,tangTilePlanKey='',tangBaseApplied=false,tangAppliedTier='far';
   let areaOverlay=null,areaOverlayId=0;
   let adminLabelData=[],passLabelData=[],screenLabels=[],passGates=null;
@@ -279,7 +280,7 @@
     geometry.setAttribute('uv',new THREE.BufferAttribute(uv,2));
     geometry.computeBoundingBox();
     if(embedded){
-      atlasSurface=window.JiangshanSurfaceMaterial.create(THREE);
+      atlasSurface=window.JiangshanSurfaceMaterial.create(THREE,renderer.capabilities.maxTextures);
       terrain=buildEmbeddedMeshes(d,positions);
     }else terrain=new THREE.Mesh(geometry,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}));
     scene.add(terrain);
@@ -438,7 +439,7 @@
       build(d);updateRoutePanel();$('load-state').hidden=true;
       if(embedded) performance.mark('atlas-3d:terrain-ready');
       if(key==='national'){
-        if(embedded){$('load-state').hidden=false;$('load-state').textContent='正在同步原版地图…';fusion?.ready(renderer.capabilities.maxTextureSize);if(fusionState)applyFusionState(fusionState);}
+        if(embedded){$('load-state').hidden=false;$('load-state').textContent='正在同步原版地图…';fusion?.ready(renderer.capabilities.maxTextureSize,atlasSurface.layeredSurfaces&&!changsheAtlas);if(fusionState)applyFusionState(fusionState);}
         else setHistoryYear(historyYear);
       }
       document.querySelector('.workspace').scrollTop=0;
@@ -608,7 +609,7 @@
     const unavailable=document.createElement('div');unavailable.id='fusion-unavailable';unavailable.hidden=true;
     const text=document.createElement('p');text.textContent='当前地点超出已保存的三维高程范围。平面地图中的人物、地点和年份仍然保留，可返回平面继续查看。';
     const back=document.createElement('button');back.textContent='返回平面地图';back.onclick=()=>fusion.send('request-flat',{reason:unavailable.dataset.reason});unavailable.append(text,back);$('stage').append(unavailable);
-    fusion=window.JiangshanFusion.createChild(window,{onState:state=>{fusionState=state;fusionActive=state.active;if(dataset)applyFusionState(state);},onSurface:applyOriginalSurface,onSurfaceError:key=>{
+    fusion=window.JiangshanFusion.createChild(window,{onState:state=>{fusionState=state;fusionActive=state.active;if(dataset)applyFusionState(state);},onSurface:applyOriginalSurface,onOverlay:applySurfaceOverlay,onSurfaceError:key=>{
       if(key!==fusionState?.sceneKey)return;
       $('fusion-unavailable').hidden=false;$('fusion-unavailable').dataset.reason='surface';$('fusion-unavailable').querySelector('p').textContent='原版地图贴图暂未载入。请返回平面地图继续查看，或重新载入页面。';
     },onBattleCast:(stage,progress,follow)=>{
@@ -633,6 +634,7 @@
     document.body.dataset.surfaceYear='741';
     document.body.dataset.tileTier=tangAppliedTier;
     document.body.dataset.surfaceQuality=tangAppliedTier==='far'?'base':'detail';
+    updateOverlayVisibility();
     $('load-state').hidden=true;dirty=true;
     if(changed){
       performance.clearMarks('atlas-3d:base-ready');
@@ -749,14 +751,7 @@
       if(load!==surfaceLoads||!fusionState?.active||surface.sceneKey!==fusionState.sceneKey||surface.renderId<(surface.quality==='base'?surfaceBaseId:surfaceDetailId)){
         surface.bitmap?.close();return;
       }
-      const texture=new THREE.Texture(image);
-      if(surface.bitmap){
-        texture.flipY=false;
-        texture.addEventListener('dispose',()=>surface.bitmap.close());
-      }
-      texture.colorSpace=THREE.SRGBColorSpace;
-      if(!changsheAtlas)texture.anisotropy=Math.min(renderer.capabilities.getMaxAnisotropy(),8);
-      texture.needsUpdate=true;
+      const texture=surfaceTexture(surface,image);
       if(surface.quality==='base'){
         if(surfaceSceneKey!==surface.sceneKey)atlasSurface.clearDetail();
         atlasSurface.base(texture);surfaceBaseId=surface.renderId;
@@ -768,6 +763,7 @@
       }else{atlasSurface.detail(texture,surface.bounds,dataset.bounds);surfaceDetailId=surface.renderId;}
       surfaceSceneKey=surface.sceneKey;terrain.visible=true;
       document.body.dataset.mapSurface='original-svg';document.body.dataset.surfaceYear=String(historyYear);document.body.dataset.surfaceQuality=surface.quality;
+      updateOverlayVisibility();
       fusion.send('surface-applied',{sceneKey:surface.sceneKey,quality:surface.quality,renderId:surface.renderId});
       $('load-state').hidden=true;dirty=true;
       if(surface.quality==='base'&&pendingSurfaceDetail){const pending=pendingSurfaceDetail;pendingSurfaceDetail=null;applyOriginalSurface(pending);}
@@ -782,10 +778,54 @@
     };
     image.src=surface.url;
   }
+  function surfaceTexture(surface,image){
+    const texture=new THREE.Texture(image);
+    if(surface.bitmap){
+      texture.flipY=false;
+      texture.addEventListener('dispose',()=>surface.bitmap.close());
+    }
+    texture.colorSpace=THREE.SRGBColorSpace;
+    if(!changsheAtlas)texture.anisotropy=Math.min(renderer.capabilities.getMaxAnisotropy(),8);
+    texture.needsUpdate=true;
+    return texture;
+  }
+  function updateOverlayVisibility(){
+    const ready=fusionState?.active&&fusionState.layered&&surfaceSceneKey===fusionState.sceneKey;
+    atlasSurface?.showOverlays(ready?fusionState.layers:null);
+  }
+  function applySurfaceOverlay(surface){
+    const {layer,quality,sceneKey,renderId}=surface;
+    const slot=layer+'/'+quality;
+    if(!atlasSurface?.layeredSurfaces||!fusionState?.active||!fusionState.layered||
+      sceneKey!==fusionState.sceneKey||renderId<=(overlayRenderIds.get(slot)??-1)){
+      surface.bitmap?.close();return;
+    }
+    const requestIds=overlayRenderIds,material=atlasSurface;
+    requestIds.set(slot,renderId);
+    const current=()=>material===atlasSurface&&requestIds===overlayRenderIds&&requestIds.get(slot)===renderId&&
+      fusionState?.layered&&sceneKey===fusionState.sceneKey;
+    const apply=image=>{
+      if(!current()){surface.bitmap?.close();return;}
+      atlasSurface.overlay(layer,quality,surfaceTexture(surface,image),surface.bounds,dataset.bounds);
+      updateOverlayVisibility();
+      dirty=true;
+      fusion.send('surface-overlay-applied',{sceneKey,layer,quality,renderId});
+    };
+    if(surface.bitmap){apply(surface.bitmap);return;}
+    const image=new Image();
+    image.onload=()=>apply(image);
+    image.onerror=()=>{
+      if(!current())return;
+      requestIds.delete(slot);
+      fusion.send('surface-overlay-error',{sceneKey,layer,quality,renderId});
+    };
+    image.src=surface.url;
+  }
   function applyFusionState(state){
     fusionActive=state.active;
     if(!fusionActive){
       surfaceLoads++;pendingBaseDraw=null;
+      updateOverlayVisibility();
       pendingSurfaceDetail?.bitmap?.close();pendingSurfaceDetail=null;
       clearTimeout(fusionViewTimer);fusionViewTimer=null;
       clearTimeout(partyViewTimer);partyViewTimer=null;
@@ -798,8 +838,8 @@
     $('fusion-unavailable').hidden=supported;
     $('fusion-unavailable').dataset.reason='coverage';
     $('fusion-unavailable').querySelector('p').textContent='当前地点超出已保存的三维高程范围。平面地图中的人物、地点和年份仍然保留，可返回平面继续查看。';
-    const cameraRefresh=state.reason==='child-view'&&document.body.dataset.surfaceYear===String(state.year);
-    $('load-state').hidden=surfaceSceneKey===state.sceneKey||cameraRefresh;
+    const sameYearSurface=terrain?.visible&&document.body.dataset.surfaceYear===String(state.year);
+    $('load-state').hidden=surfaceSceneKey===state.sceneKey||sameYearSurface;
     if(!$('load-state').hidden)$('load-state').textContent='正在将原版地图铺到真实地形…';
     if(!supported){fusion.applied(state.seq,state.year,false);return;}
     const highlightId=state.areaHighlightId||0;
@@ -808,8 +848,16 @@
     }
     historyYear=state.year;document.body.dataset.fusionYear=String(state.year);document.body.dataset.fusionPerson=state.selection.personKey||'';document.body.dataset.fusionStop=String(state.selection.stopIndex);
     const sceneKey=state.sceneKey||JSON.stringify([state.year,state.layers,state.selection]);
-    if(sceneKey!==fusionPaintedKey){
+    const layered=state.layered===true;
+    const sceneChanged=sceneKey!==fusionPaintedKey||layered!==fusionLayered;
+    if(sceneChanged){
       if(surfaceSceneKey!==sceneKey){surfaceLoads++;surfaceBaseId=-1;surfaceDetailId=-1;pendingSurfaceDetail?.bitmap?.close();pendingSurfaceDetail=null;}
+      atlasSurface?.clearOverlays();
+      overlayRenderIds=new Map();
+      fusionLayered=layered;
+    }
+    if(sceneChanged||(fusionLayered&&(state.layers.prefectures!==fusionLayers.prefectures||
+      state.layers.hydro!==fusionLayers.hydro))){
       fusionPaintedKey=sceneKey;fusionLocations=state.locations;fusionLayers=state.layers;selectedEvent=null;
       adminLabelData=state.adminLabels||[];
       passLabelData=state.passLabels||[];
@@ -830,6 +878,7 @@
     fusionViewKey=viewKey;dirty=true;
     if(state.tileTier)applyTangTiles(state);
     else if(tangTilePlanKey){tangTileJob++;tangTilePlanKey='';}
+    updateOverlayVisibility();
     requestAnimationFrame(()=>{if(fusionState?.seq===state.seq)fusion.applied(state.seq,state.year,true);});
   }
   function rebuildFusionPlaces(){

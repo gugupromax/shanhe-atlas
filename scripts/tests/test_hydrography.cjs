@@ -76,6 +76,29 @@ test('Yellow River captions and lower courses agree for every annual frame', () 
   }
 });
 
+test('Qin–Han Ji and Yellow rivers share the reach past Hulao and divide near Xingyang', () => {
+  const trunkAt = year => rivers.find(r => r.name === 'Huang' && r.rank === 1 && visible(r, year) &&
+    same(r.lines[0][0], [110.27, 34.64])).lines[0];
+  const jiAt = year => rivers.find(r => r.name === 'Ji' && visible(r, year)).lines;
+  for (const year of [-221, 10, 11, 219]) {
+    const trunk = trunkAt(year);
+    const [source, branch] = jiAt(year);
+    const split = trunk.at(-1);
+    const lower = rivers.find(r => r.name === 'Huang' && r.rank === 1 && visible(r, year) &&
+      same(r.lines[0][0], split)).lines[0];
+    assert.ok(trunk.some(point => same(point, source.at(-1))));
+    assert.ok(source.at(-1)[0] < 113.24 && split[0] > 113.32);
+    assert.ok(trunk.some(([longitude, latitude]) => longitude >= 113.24 && longitude <= 113.35 && latitude > 34.83));
+    assert.deepEqual(branch[0], split);
+    assert.ok(lower[1][1] > split[1] && branch[1][1] < split[1]);
+    assert.ok(branch.some(point => same(point, [116.05, 35.58])));
+  }
+  for (const year of [-222, 220, 741, 1128]) {
+    assert.deepEqual(trunkAt(year).at(-1), [113.87, 34.85]);
+    assert.equal(jiAt(year).length, 1);
+  }
+});
+
 test('the Song–Jin reaches turn through the Si and Huai in their documented phases', () => {
   for (const [y, label, junction, mouth] of [
     [1127, '北宋北流', [115.22,36.25], [117.52,39.06]],

@@ -120,17 +120,17 @@ async function runCoreDataSuite(ctx) {
       hydro.paleoSea[8].vanish === 1823,
     'Paleo-sea masks must include inner holes for Yuzhou Island (PS[3..5]), Dongsha / Chongming Island (PS[4..5]), and Xiangshan Island (PS[6]), plus the pre-1823 Taijiang Inner Sea (PS[8])'
   );
-  const wangJing = hydro.rivers.find((r) => r.name === 'Huang' && r.appear === 11 && r.vanish === 1048);
   assert(
-    wangJing &&
-      JSON.stringify(wangJing.lines[0][wangJing.lines[0].length - 1]) === JSON.stringify([118.09, 37.56]),
+    [11, 219, 220, 1047].every((year) => hydro.rivers.some((r) =>
+      r.name === 'Huang' && isHydroActive(r, year) && r.lines.some((line) =>
+        JSON.stringify(line.at(-1)) === JSON.stringify([118.09, 37.56])))),
     'Wang Jing Yellow River course (11–1048 CE) must terminate at the Qiancheng/Lijin estuary [118.09, 37.56]'
   );
-  const jiEarly = hydro.rivers.find((r) => r.name === 'Ji' && r.vanish === 1128);
   const jiLate = hydro.rivers.find((r) => r.name === 'Ji' && r.appear === 1128 && r.vanish === 1855);
   assert(
-    jiEarly &&
-      JSON.stringify(jiEarly.lines[0][jiEarly.lines[0].length - 1]) === JSON.stringify([118.14, 37.5]) &&
+    [-222, -221, 219, 220, 1127].every((year) => hydro.rivers.some((r) =>
+      r.name === 'Ji' && isHydroActive(r, year) && r.lines.some((line) =>
+        JSON.stringify(line.at(-1)) === JSON.stringify([118.14, 37.5])))) &&
       jiLate &&
       JSON.stringify(jiLate.lines[0][jiLate.lines[0].length - 1]) === JSON.stringify([118.46, 37.68]),
     'Ji / Daqing River must be split into <1128 ([118.14, 37.5]) and 1128–1855 ([118.46, 37.68]) estuaries'
@@ -718,7 +718,6 @@ async function runCoreDataSuite(ctx) {
     '_spokenSiteIfAbsent',
     '_cleanSpokenText',
     '_candidateSpeechVoices',
-    '_selectSpeechVoice',
     '_duckMusicForNarration',
     '_updateNarratorUi',
     '_isMajorStopYear',

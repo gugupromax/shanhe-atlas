@@ -440,6 +440,59 @@
       const qFold = isAsciiQuery ? foldAscii(q) : '';
       const qStrippedFold = isAsciiQuery ? foldAscii(qStripped) : '';
 
+      const matchProvince = (exact) => {
+        const suffix = /(?:省|市|壮族自治区|回族自治区|维吾尔自治区|自治区|特别行政区)$/;
+        for (const prov of this.provinces || []) {
+          if (!prov.hub || String(prov.code).includes('_JD')) continue;
+          const pt = prov.title.toLowerCase();
+          const ptShort = pt.replace(suffix, '');
+          const ptEn = isAsciiQuery
+            ? (this._enDict(prov.title) || this._enDict(ptShort) || '').toLowerCase()
+            : '';
+          const zhMatch = exact
+            ? pt === q || (targetDyn.key === 'prc' && !pt.endsWith('市') && ptShort === q)
+            : pt === q || pt.includes(q) || pt.includes(qStripped);
+          const enMatch =
+            isAsciiQuery &&
+            ptEn &&
+            (ptEn === q ||
+              ptEn === qStripped ||
+              foldAscii(ptEn) === qFold ||
+              foldAscii(ptEn) === qStrippedFold ||
+              (exact
+                ? !pt.endsWith('市') && foldAscii(this._enDict(ptShort)) === qStrippedFold
+                : ptEn.includes(qStripped)));
+          if (zhMatch || enMatch) {
+            return {
+              kind: 'province',
+              name: prov.title,
+              modern: prov.title,
+              lng: prov.hub[0],
+              lat: prov.hub[1],
+              coord: prov.hub,
+              zoom: 2.0,
+            };
+          }
+        }
+        return null;
+      };
+
+      if (/(?:道|路|郡)$/.test(q)) {
+        const snapshot = this.snapshots[targetSnapKey];
+        const region = snapshot?.regions?.find((item) => item.title === q && item.anchor);
+        const prefecture = snapshot?.prefectures?.find((item) => item.title === q && item.anchor);
+        const admin = region || prefecture;
+        if (admin) {
+          const [lng, lat] = admin.anchor;
+          return { kind: region ? 'region' : 'prefecture', name: admin.title, modern: '', lng, lat,
+            coord: admin.anchor, zoom: region ? 2.0 : 2.4 };
+        }
+      }
+      if (targetDyn.key === 'prc' || /(?:省|自治区|特别行政区|\s+province)$/i.test(q)) {
+        const province = matchProvince(true);
+        if (province) return province;
+      }
+
       const orderedDynasties = [
         targetDyn,
         ...this.dynasties.filter((d) => d !== targetDyn),
@@ -923,36 +976,8 @@
       }
 
       // 6. Modern Provinces
-      for (const prov of this.provinces || []) {
-        if (!prov.hub || String(prov.code).includes('_JD')) continue;
-        const pt = prov.title.toLowerCase();
-        const ptShort = prov.title
-          .replace(/(?:省|市|壮族自治区|回族自治区|维吾尔自治区|自治区|特别行政区)$/, '')
-          .toLowerCase();
-        const ptEn = isAsciiQuery
-          ? (this._enDict(prov.title) || this._enDict(ptShort) || '').toLowerCase()
-          : '';
-        const zhMatch = pt === q || pt.includes(q) || pt.includes(qStripped);
-        const enMatch =
-          isAsciiQuery &&
-          ptEn &&
-          (ptEn === q ||
-            ptEn === qStripped ||
-            foldAscii(ptEn) === qFold ||
-            foldAscii(ptEn) === qStrippedFold ||
-            ptEn.includes(qStripped));
-        if (zhMatch || enMatch) {
-          return {
-            kind: 'province',
-            name: prov.title,
-            modern: prov.title,
-            lng: prov.hub[0],
-            lat: prov.hub[1],
-            coord: prov.hub,
-            zoom: 2.0,
-          };
-        }
-      }
+      const province = matchProvince(false);
+      if (province) return province;
 
       // Fallback syntax like "古名(今名)" or "古名/今名" if full string did not match
       if (/[（()/]/.test(raw)) {

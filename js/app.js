@@ -676,16 +676,18 @@
       if (!this._fullSnapshotsPromise) {
         this._fullSnapshotsPromise = this._loadScriptOnce(
           this._lazyAssetUrl('js/atlas_snapshots.js', 'vSnapshots')
-        ).then(
-          () => {
-            this.snapshots = window.ATLAS_SNAPSHOTS || this.snapshots;
-            this._hydrateSnapshots();
-            this._fullSnapshotsLoaded = true;
-            this.snapshotCache = {};
-            this.searchIndex = null;
+        ).then(() => {
+          if (!window.ATLAS_FULL_SNAPSHOTS_LOADED && !window.ATLAS_SNAPSHOTS?.s_prc) {
+            this._fullSnapshotsPromise = null;
             return this.snapshots;
           }
-        );
+          this.snapshots = window.ATLAS_SNAPSHOTS;
+          this._hydrateSnapshots();
+          this._fullSnapshotsLoaded = true;
+          this.snapshotCache = {};
+          this.searchIndex = null;
+          return this.snapshots;
+        });
       }
       return this._fullSnapshotsPromise;
     }
@@ -2484,11 +2486,12 @@
     toggleTerrainMode(forceState) {
       this.terrainMode =
         forceState !== undefined ? Boolean(forceState) : !this.terrainMode;
+      const relief = this.terrainMode || Boolean(this.fusionLayered);
       if (this.svg) {
-        this.svg.classList.toggle('terrain-active', this.terrainMode);
+        this.svg.classList.toggle('terrain-active', relief);
       }
       if (this.grpTerrain) {
-        this.grpTerrain.classList.toggle('is-hidden', !this.terrainMode);
+        this.grpTerrain.classList.toggle('is-hidden', !relief);
       }
       if (this.grpRivers && this.grpRivers.classList) {
         this.grpRivers.classList.toggle('is-hidden', !this.terrainMode);
@@ -2497,7 +2500,7 @@
       if (chk) {
         chk.checked = this.terrainMode;
       }
-      if (this.terrainMode) this._scheduleTerrainTiles();
+      if (relief) this._scheduleTerrainTiles();
       this._invalidateTypographyLayout();
       if (this.svg && this.camera && this.grpCorridors && this.grpSettlements) {
         this._rescaleSvgTypography();
@@ -2972,9 +2975,8 @@
       }
       return this._ensureFullSnapshots().then(() => {
         const embedded = this.snapshots && this.snapshots[snapKey];
-        const res = embedded || { polities: [], prefectures: [], regions: [], note: '', caption: '' };
-        this.snapshotCache[snapKey] = Promise.resolve(res);
-        return res;
+        if (embedded) this.snapshotCache[snapKey] = Promise.resolve(embedded);
+        return embedded || { polities: [], prefectures: [], regions: [], note: '', caption: '' };
       });
     }
 
@@ -3002,7 +3004,12 @@
         cb(snap);
         return;
       }
-      this._fetchSnapshot(snapKey).then(cb);
+      this._fetchSnapshot(snapKey).then((snap) => {
+        if (!this.snapshots?.[snapKey] && this.activeSnapKey === snapKey) {
+          this.activeSnapKey = null;
+        }
+        cb(snap);
+      });
     }
 
     _renderDynasty(dynasty, prevSnap = null) {
@@ -7651,7 +7658,7 @@
       const rect = this._cameraViewportRect || this.svg.getBoundingClientRect();
       // The SVG letterboxes the camera box (xMidYMid meet), so the visible area can exceed it.
       const pxPerUnit = rect.width && rect.height ? Math.min(rect.width / cam.w, rect.height / cam.h) : 0;
-      const z = this.terrainMode && pxPerUnit ? this._terrainTileLevel(cam, pxPerUnit, mode) : null;
+      const z = (this.terrainMode || this.fusionLayered) && pxPerUnit ? this._terrainTileLevel(cam, pxPerUnit, mode) : null;
       if (z === null) return [];
       const visW = rect.width / pxPerUnit;
       const visH = rect.height / pxPerUnit;
@@ -7737,7 +7744,7 @@
       const layer = this.terrainTileLayer;
       if (!this._terrainReady()) return;
       if (!this._terrainIndex) {
-        if (!this.terrainMode || this._terrainIndexPromise || Date.now() < this._terrainIndexRetryAfter) return;
+        if (!(this.terrainMode || this.fusionLayered) || this._terrainIndexPromise || Date.now() < this._terrainIndexRetryAfter) return;
         const rect = this._cameraViewportRect || this.svg.getBoundingClientRect();
         const density = Math.min(rect.width / this.camera.w, rect.height / this.camera.h);
         if (!this._needsTerrainDetail(this.camera, density)) return;

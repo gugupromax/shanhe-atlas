@@ -12,6 +12,7 @@
   const passCaption = '#grp-settlements .settlement-node.is-pass > text.name';
   const passArtwork = '#grp-settlements .pass-gate-icon';
   const regionCaption = '#grp-region-labels text';
+  const adminSeat = '.settlement-node.is-admin-prefecture';
   const settlementCaption = '#grp-settlements .settlement-node:not(.is-pass) > text.name';
   const countyDot = '#grp-settlements .is-county .dot';
   const adminCaptionGroups = [['circuit', regionCaption], ['city', settlementCaption]];
@@ -78,6 +79,7 @@
 
   const XLINK = 'http://www.w3.org/1999/xlink';
   const MAX_SIZE = 4096;
+  const RASTER_CACHE_LIMIT = 96 * 1024 * 1024;
   const TRANSIENT = ['is-hovered', 'is-panning', 'is-camera-moving', 'is-scrubbing', 'is-crosshair'];
 
   // CSSOM selectorText may contain commas inside functions or attributes. Only
@@ -173,6 +175,8 @@
     const doc = svg.ownerDocument;
     const win = doc.defaultView;
     const assets = new Map();
+    const rasters = new Map();
+    let rasterBytes = 0;
     // CSS imports resolve relative to their own stylesheet inside the actual page directory.
     const projectAssetUrl = (value, base = doc.baseURI) => localAssetUrl(value, base, doc.URL);
 
@@ -268,45 +272,121 @@
       return chunks.join('\n');
     }
 
-    function freezeStrokes(source, target) {
+    function selectArtwork(target, layer) {
+      if (layer === 'ground') {
+        target.classList.add('terrain-active');
+        target.querySelector('#grp-terrain')?.classList.remove('is-hidden');
+        target.querySelectorAll('#grp-prefectures, #grp-tang741-circuit-guides, #grp-region-labels, #grp-rivers, ' +
+          adminSeat).forEach(node => node.remove());
+      } else if (layer === 'prefectures' || layer === 'hydro') {
+        const rig = target.querySelector('#camera-rig');
+        const included = new Set(layer === 'prefectures'
+          ? ['grp-prefectures', 'grp-tang741-circuit-guides', 'grp-region-labels', 'grp-settlements']
+          : ['grp-rivers']);
+        Array.from(target.children).forEach(node => {
+          if (node !== rig && node.localName !== 'defs') node.remove();
+        });
+        Array.from(rig?.children || []).forEach(node => {
+          if (!included.has(node.id)) node.remove();
+        });
+        target.querySelectorAll('#grp-prefectures, #grp-region-labels, #grp-rivers')
+          .forEach(node => node.classList.remove('is-hidden'));
+        const seats = target.querySelector('#grp-settlements');
+        if (seats) {
+          const adminSeats = new Set(seats.querySelectorAll(adminSeat));
+          Array.from(seats.children).forEach(node => {
+            if (!adminSeats.has(node)) node.remove();
+          });
+        }
+      }
+    }
+
+    function freezeStrokes(source, target, layer) {
       // Convert non-scaling screen strokes back to map units before rasterizing.
       // The texture then scales together with the map, preserving line/label ratio
       // at the current camera. Local label transforms must be included as well.
       const originals = [source, ...source.querySelectorAll('*')];
       const copies = [target, ...target.querySelectorAll('*')];
-      for (let i = 0; i < originals.length; i++) {
-        const node = originals[i], copy = copies[i];
-        const style = win.getComputedStyle(node);
-        if (style.vectorEffect !== 'non-scaling-stroke') continue;
-        const matrix = typeof node.getScreenCTM === 'function' && node.getScreenCTM();
-        const scale = matrix && Math.hypot(matrix.a, matrix.b);
-        if (!(scale > 0 && Number.isFinite(scale))) {
-          // Hidden SVG groups have no screen matrix in some browsers. Their
-          // original non-scaling stroke is harmless while they stay hidden.
-          if (style.display === 'none' || (node.closest && node.closest('.is-hidden'))) continue;
-          throw new Error('原地图描边比例尚未就绪');
-        }
-        copy.style.setProperty('vector-effect', 'none', 'important');
-        const width = parseFloat(style.strokeWidth);
-        if (Number.isFinite(width)) copy.style.setProperty('stroke-width', String(width / scale), 'important');
-        if (style.strokeDasharray && style.strokeDasharray !== 'none') {
-          const dash = style.strokeDasharray.split(/[\s,]+/).map(v => parseFloat(v) / scale);
-          if (dash.every(Number.isFinite)) copy.style.setProperty('stroke-dasharray', dash.join(' '), 'important');
-        }
-        const offset = parseFloat(style.strokeDashoffset);
-        if (Number.isFinite(offset)) copy.style.setProperty('stroke-dashoffset', String(offset / scale), 'important');
+      selectArtwork(target, layer);
+      const retained = layer ? new Set([target, ...target.querySelectorAll('*')]) : null;
+      const unpainted = new Set(source.querySelectorAll(
+        '#grp-prefectures .prefecture-shape:not(.is-traced), .ev-ring, .cap-breath-ring, .jn-pulse'
+      ));
+      // Resolve shade-dependent stroke widths against the normalized clone when the flat switch is off.
+      const shadedClone = layer === 'ground' && !source.classList.contains('terrain-active') && source.parentNode;
+      if (shadedClone) {
+        target.style.setProperty('visibility', 'hidden', 'important');
+        target.style.setProperty('position', 'absolute', 'important');
+        source.parentNode.appendChild(target);
       }
+      try {
+        for (let i = 0; i < originals.length; i++) {
+          const node = originals[i], copy = copies[i];
+          if (retained && !retained.has(copy)) continue;
+          if (unpainted.has(node)) { copy.remove(); continue; }
+          const style = win.getComputedStyle(shadedClone ? copy : node);
+          if (style.vectorEffect !== 'non-scaling-stroke') continue;
+          const matrix = typeof node.getScreenCTM === 'function' && node.getScreenCTM();
+          const scale = matrix && Math.hypot(matrix.a, matrix.b);
+          if (!(scale > 0 && Number.isFinite(scale))) {
+            // Hidden SVG groups have no screen matrix in some browsers. Their
+            // original non-scaling stroke is harmless while they stay hidden.
+            if (style.display === 'none' || (node.closest && node.closest('.is-hidden'))) continue;
+            throw new Error('原地图描边比例尚未就绪');
+          }
+          copy.style.setProperty('vector-effect', 'none', 'important');
+          const width = parseFloat(style.strokeWidth);
+          if (Number.isFinite(width)) copy.style.setProperty('stroke-width', String(width / scale), 'important');
+          if (style.strokeDasharray && style.strokeDasharray !== 'none') {
+            const dash = style.strokeDasharray.split(/[\s,]+/).map(v => parseFloat(v) / scale);
+            if (dash.every(Number.isFinite)) copy.style.setProperty('stroke-dasharray', dash.join(' '), 'important');
+          }
+          const offset = parseFloat(style.strokeDashoffset);
+          if (Number.isFinite(offset)) copy.style.setProperty('stroke-dashoffset', String(offset / scale), 'important');
+        }
+      } finally {
+        if (shadedClone) {
+          target.remove();
+          target.style.removeProperty('position');
+          target.style.removeProperty('visibility');
+        }
+      }
+    }
+
+    async function rasterize(xml, size, water) {
+      const objectUrl = win.URL.createObjectURL(new win.Blob([xml], { type: 'image/svg+xml;charset=utf-8' }));
+      try {
+        const image = await new Promise((resolve, reject) => {
+          const img = new win.Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => reject(new Error('原地图 SVG 纹理解析失败'));
+          img.src = objectUrl;
+        });
+        const canvas = doc.createElement('canvas');
+        canvas.width = size.width;
+        canvas.height = size.height;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('浏览器无法创建地图纹理画布');
+        if (water) {
+          context.fillStyle = water;
+          context.fillRect(0, 0, size.width, size.height);
+        }
+        context.drawImage(image, 0, 0, size.width, size.height);
+        return canvas;
+      } finally { win.URL.revokeObjectURL(objectUrl); }
     }
 
     async function render(request) {
       const bounds = request && request.bounds;
       const projected = projectedBounds(app.projector, bounds);
       const size = textureSize(projected, request.width, request.height);
+      const layer = request.layer;
+      const transparent = layer === 'prefectures' || layer === 'hydro';
       if (doc.fonts && doc.fonts.ready) await doc.fonts.ready;
       // Capture state before asynchronous image reads; later control changes are
       // handled by the caller's generation token rather than mixed into this SVG.
       const clone = svg.cloneNode(true);
-      freezeStrokes(svg, clone);
+      freezeStrokes(svg, clone, layer);
       const overlays = ['#map-area-focus'];
       // 741 circuit selections have a camera-projected outline, including on the live fallback.
       if (request.screenLabels === true) overlays.push('#grp-map-area .is-boundary-guide');
@@ -349,9 +429,10 @@
         }
       }
       clone.style.setProperty('font-family', rootStyle.fontFamily);
-      const water = rootStyle.getPropertyValue('--water-fill').trim() || '#d6e0de';
+      const water = transparent ? null : rootStyle.getPropertyValue('--water-fill').trim() || '#d6e0de';
       for (const node of [clone, ...clone.querySelectorAll('*')]) {
         for (const cls of TRANSIENT) node.classList.remove(cls);
+        if (node.getAttribute('class') === '') node.removeAttribute('class');
         for (const attr of Array.from(node.attributes || [])) {
           if (/^on/i.test(attr.name)) node.removeAttribute(attr.name);
         }
@@ -359,16 +440,17 @@
       clone.querySelectorAll('script, foreignObject, animate, animateTransform, animateMotion, set').forEach(n => n.remove());
       const rig = clone.querySelector('#camera-rig');
       if (rig) { rig.removeAttribute('transform'); rig.style.setProperty('transform', 'none', 'important'); }
-      const background = doc.createElementNS(NS, 'rect');
-      for (const [name, value] of Object.entries({ x: projected.x, y: projected.y,
-        width: projected.width, height: projected.height, fill: water })) background.setAttribute(name, value);
-      background.setAttribute('data-map-surface-background', 'true');
-      clone.insertBefore(background, clone.firstChild);
+      if (water) {
+        const background = doc.createElementNS(NS, 'rect');
+        for (const [name, value] of Object.entries({ x: projected.x, y: projected.y,
+          width: projected.width, height: projected.height, fill: water })) background.setAttribute(name, value);
+        background.setAttribute('data-map-surface-background', 'true');
+        clone.insertBefore(background, clone.firstChild);
+      }
       const styleNode = doc.createElementNS(NS, 'style');
       styleNode.textContent = await stylesheetText() + '\n' +
         '*{animation:none!important;transition:none!important;pointer-events:none!important}' +
-        '#atlas-svg{display:block!important;max-width:none!important;max-height:none!important}' +
-        '.cap-breath-ring,.ev-ring,.jn-pulse{opacity:0!important}';
+        '#atlas-svg{display:block!important;max-width:none!important;max-height:none!important}';
       clone.insertBefore(styleNode, clone.firstChild);
       await Promise.all(Array.from(clone.querySelectorAll('image')).map(async image => {
         const href = image.getAttribute('href') || image.getAttributeNS(XLINK, 'href');
@@ -381,37 +463,38 @@
         image.removeAttribute('data-href');
       }));
       const xml = new win.XMLSerializer().serializeToString(clone);
-      const objectUrl = win.URL.createObjectURL(new win.Blob([xml], { type: 'image/svg+xml;charset=utf-8' }));
-      try {
-        const image = await new Promise((resolve, reject) => {
-          const img = new win.Image();
-          img.onload = () => resolve(img);
-          img.onerror = () => reject(new Error('原地图 SVG 纹理解析失败'));
-          img.src = objectUrl;
-        });
-        const canvas = doc.createElement('canvas');
-        canvas.width = size.width;
-        canvas.height = size.height;
-        const context = canvas.getContext('2d');
-        if (!context) throw new Error('浏览器无法创建地图纹理画布');
-        context.fillStyle = water;
-        context.fillRect(0, 0, size.width, size.height);
-        context.drawImage(image, 0, 0, size.width, size.height);
-        const geometry = { bounds: bounds.slice(), width: size.width, height: size.height,
-          attribution: '江山时序原版地图 SVG；保留原图许可与数据使用约定' };
-        if (request.bitmap && typeof win.createImageBitmap === 'function') {
-          try {
-            // The GPU cannot flip ImageBitmap on upload as it would an HTMLImageElement.
-            const bitmap = await win.createImageBitmap(canvas, { imageOrientation: 'flipY', premultiplyAlpha: 'none' });
-            return { ...geometry, bitmap };
-          } catch {
-            // Some browsers implement createImageBitmap but reject these conversion options.
+      let raster = rasters.get(xml);
+      if (raster) {
+        rasters.delete(xml);
+        rasters.set(xml, raster);
+      } else {
+        const canvas = await rasterize(xml, size, water);
+        const bytes = size.width * size.height * 4 + xml.length * 2;
+        raster = { canvas, bytes };
+        if (bytes <= RASTER_CACHE_LIMIT && !rasters.has(xml)) {
+          while (rasterBytes + bytes > RASTER_CACHE_LIMIT) {
+            const oldest = rasters.keys().next().value;
+            rasterBytes -= rasters.get(oldest).bytes;
+            rasters.delete(oldest);
           }
+          rasters.set(xml, raster);
+          rasterBytes += bytes;
         }
-        const url = canvas.toDataURL('image/png');
-        if (!url.startsWith('data:image/png;base64,')) throw new Error('原地图纹理导出为空');
-        return { ...geometry, url };
-      } finally { win.URL.revokeObjectURL(objectUrl); }
+      }
+      const geometry = { bounds: bounds.slice(), width: size.width, height: size.height,
+        attribution: '江山时序原版地图 SVG；保留原图许可与数据使用约定' };
+      if (request.bitmap && typeof win.createImageBitmap === 'function') {
+        try {
+          // Transfer a fresh bitmap while the canvas stays with the exporter.
+          const bitmap = await win.createImageBitmap(raster.canvas, { imageOrientation: 'flipY', premultiplyAlpha: 'none' });
+          return { ...geometry, bitmap };
+        } catch {
+          // Some browsers implement createImageBitmap but reject these conversion options.
+        }
+      }
+      const url = raster.canvas.toDataURL('image/png');
+      if (!url.startsWith('data:image/png;base64,')) throw new Error('原地图纹理导出为空');
+      return { ...geometry, url };
     }
 
     return { render };

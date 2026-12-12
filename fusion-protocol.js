@@ -1,6 +1,7 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.JiangshanFusion=api;})(typeof window!=='undefined'?window:this,function(){
   'use strict';
   const CHANNEL='jiangshan-fusion';
+  const overlayLayers=['prefectures','hydro'];
   const validCoord=c=>Array.isArray(c)&&c.length>=2&&Number.isFinite(c[0])&&Number.isFinite(c[1])&&Math.abs(c[0])<=180&&Math.abs(c[1])<=85;
   function validateHighlight(value){
     if(!value)return null;
@@ -47,7 +48,7 @@
       bounds[0]>=40&&bounds[1]>=-10&&bounds[2]<=165&&bounds[3]<=70&&bounds[0]<bounds[2]&&bounds[1]<bounds[3]?bounds.slice():null;
     const areaHighlight=tileTier||validCoord(value.areaHighlight?.point)||(value.year===741&&value.areaHighlight?.segments)?validateHighlight(value.areaHighlight):null;
     const areaHighlightId=areaHighlight&&Number.isSafeInteger(value.areaHighlightId)?value.areaHighlightId:0;
-    return {active:value.active===true,reason:value.reason||'controller',sceneKey:typeof value.sceneKey==='string'?value.sceneKey:'',seq:Number.isInteger(value.seq)?value.seq:0,year:value.year,center:value.center.slice(0,2),widthKm:value.widthKm,locations,selection,adminLabels:validateScreenLabels(value.adminLabels,adminLabelKinds,6000),passLabels:validateScreenLabels(value.passLabels,passLabelKinds,100),tileTier,tileBounds,areaHighlight,areaHighlightId,layers:value.layers||{}};
+    return {active:value.active===true,reason:value.reason||'controller',sceneKey:typeof value.sceneKey==='string'?value.sceneKey:'',seq:Number.isInteger(value.seq)?value.seq:0,year:value.year,center:value.center.slice(0,2),widthKm:value.widthKm,locations,selection,adminLabels:validateScreenLabels(value.adminLabels,adminLabelKinds,6000),passLabels:validateScreenLabels(value.passLabels,passLabelKinds,100),tileTier,tileBounds,areaHighlight,areaHighlightId,layers:value.layers||{},layered:value.layered===true};
   }
   function createChild(root,handlers){
     let latest=null,lastSeq=-1,ready=false;
@@ -57,19 +58,22 @@
       if(message.type==='state'){
         const state=validateState(message);if(!state||state.seq<lastSeq)return;
         lastSeq=state.seq;latest=state;handlers.onState(state);
-      }else if(message.type==='surface' && typeof handlers.onSurface==='function'){
+      }else if(message.type==='surface'||message.type==='surface-overlay'){
+        const isOverlay=message.type==='surface-overlay';
+        const handler=isOverlay?handlers.onOverlay:handlers.onSurface;
         const bitmap=typeof root.ImageBitmap==='function'&&message.bitmap instanceof root.ImageBitmap ? message.bitmap : null;
         const validImage=bitmap ? bitmap.width>0&&bitmap.height>0&&bitmap.width<=4096&&bitmap.height<=4096 :
           typeof message.url==='string'&&message.url.startsWith('data:image/png;base64,')&&message.url.length<=64000000;
         const bounds=message.bounds;
-        if(!validImage||typeof message.sceneKey!=='string'||!Number.isInteger(message.renderId)||
+        if(typeof handler!=='function'||(isOverlay&&!overlayLayers.includes(message.layer))||
+          !validImage||typeof message.sceneKey!=='string'||!Number.isInteger(message.renderId)||
           !['base','detail'].includes(message.quality)||!Array.isArray(bounds)||bounds.length!==4||!bounds.every(Number.isFinite)||
           bounds[0]>=bounds[2]||bounds[1]>=bounds[3]||bounds[0]<-180||bounds[2]>180||bounds[1]<-85||bounds[3]>85) {
           bitmap?.close();
           return;
         }
-        handlers.onSurface({sceneKey:message.sceneKey,renderId:message.renderId,quality:message.quality,
-          ...(bitmap?{bitmap}:{url:message.url}),bounds:bounds.slice()});
+        handler({sceneKey:message.sceneKey,renderId:message.renderId,quality:message.quality,
+          ...(isOverlay?{layer:message.layer}:{}),...(bitmap?{bitmap}:{url:message.url}),bounds:bounds.slice()});
       }else if(message.type==='surface-error' && typeof handlers.onSurfaceError==='function'){
         if(typeof message.sceneKey==='string')handlers.onSurfaceError(message.sceneKey);
       }else if(message.type==='battle-armies'){
@@ -87,7 +91,7 @@
         handlers.onConfig(config);
       }
     });
-    return {send,get latest(){return latest;},ready(maxTextureSize){if(!ready){ready=true;send('ready',{surfaceBitmaps:typeof root.ImageBitmap==='function',baseDrawAck:true,maxTextureSize});}},applied(seq,year,supported=true){send('applied',{seq,year,supported});}};
+    return {send,get latest(){return latest;},ready(maxTextureSize,layeredSurfaces=false){if(!ready){ready=true;send('ready',{surfaceBitmaps:typeof root.ImageBitmap==='function',baseDrawAck:true,maxTextureSize,layeredSurfaces});}},applied(seq,year,supported=true){send('applied',{seq,year,supported});}};
   }
   return {CHANNEL,validCoord,validateState,createChild};
 });

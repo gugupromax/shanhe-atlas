@@ -33,6 +33,37 @@ test('tile rows meet in Mercator space and exact edges do not include neighbors'
   assert.equal(plan('../../elsewhere', coverage), null);
 });
 
+test('tile plan covers exactly the tiles with positive overlap, including tiny edge crossings', () => {
+  const epsilon = 1e-9;
+  for (const [tier, size] of [['mid', 3], ['near', 8]]) {
+    const all = [];
+    for (let row = 0; row < size; row++) {
+      for (let col = 0; col < size; col++) {
+        all.push({ bounds: tiles.tileBounds(tier, row, col), path: `assets/tang-741-tiles/${tier}/${row}-${col}.png` });
+      }
+    }
+    for (const { bounds: [west, south, east, north] } of all) {
+      for (const dx of [-epsilon, 0, epsilon]) {
+        for (const dy of [-epsilon, 0, epsilon]) {
+          for (const [w, s, e, n] of [
+            [west + dx, south + dy, east, north],
+            [west, south, east + dx, north + dy],
+          ]) {
+            const expected = all.filter(({ bounds: [a, b, c, d] }) => a < e && w < c && b < n && s < d);
+            const plan = tiles.plan(tier, [w, s, e, n]);
+            assert.deepEqual(plan.tiles.map(({ path }) => path), expected.map(({ path }) => path),
+              `${tier} ${[w, s, e, n].join(',')}`);
+            const [left, bottom, right, top] = plan.bounds;
+            const [baseWest, baseSouth, baseEast, baseNorth] = tiles.coverage;
+            assert.ok(left <= Math.max(w, baseWest) && bottom <= Math.max(s, baseSouth) &&
+              right >= Math.min(e, baseEast) && top >= Math.min(n, baseNorth));
+          }
+        }
+      }
+    }
+  }
+});
+
 function fixture() {
   const images = [], canvases = [];
   const fail = new Set();
@@ -155,7 +186,7 @@ test('panning retains decoded neighbors in the new viewport without starting ext
 test('versioned paths are local and match the validated manifest directory', async () => {
   const f = fixture();
   const version = 'v-0123456789abcdef';
-  const manifest = { schema: 1, year: 741, version, directory: version };
+  const manifest = { schema: 2, year: 741, version, directory: version };
   const decode = value => tiles.loadManifest(async url => {
     assert.equal(url, 'assets/tang-741-tiles/manifest.json');
     return { ok: true, json: async () => value };
@@ -164,6 +195,7 @@ test('versioned paths are local and match the validated manifest directory', asy
   await loader.loadBase();
   assert.deepEqual(f.images, ['assets/tang-741-tiles/' + version + '/base.png']);
   await assert.rejects(decode({...manifest, directory: '../elsewhere'}), /版本无效/);
+  await assert.rejects(decode({...manifest, schema: 1}), /版本无效/);
   await assert.rejects(decode({...manifest, year: 742}), /版本无效/);
 });
 

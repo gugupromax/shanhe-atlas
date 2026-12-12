@@ -29,10 +29,53 @@ assert.equal(disposed,1,'tiles leaving the view release their texture');
 textureSurface.clearDetail();
 assert.equal(shader.uniforms.atlasTileCount.value,0);
 assert.ok(maps.every(t=>t===null));
-let listener,received=0;const parent={postMessage(){}};
-protocol.createChild({parent,addEventListener:(name,fn)=>listener=fn},{onState(){},onConfig(){},onSurface(){received++;}});
+const lowTextureBudget=surface.create(THREE,8);
+assert.equal(lowTextureBudget.layeredSurfaces,true);
+assert.equal(lowTextureBudget.tileLimit,2);
+assert.equal(textureSurface.tileLimit,4);
+assert.equal(surface.create(THREE,7).layeredSurfaces,false);
+const ground=new THREE.Texture(),prefBase=new THREE.Texture(),prefDetail=new THREE.Texture(),rivers=new THREE.Texture();
+const released=[];
+for (const [name,texture] of [['ground',ground],['pref-base',prefBase],['pref-detail',prefDetail],['hydro',rivers]]) {
+  texture.addEventListener('dispose',()=>released.push(name));
+}
+textureSurface.base(ground);
+textureSurface.overlay('prefectures','base',prefBase,coverage,coverage);
+textureSurface.overlay('prefectures','detail',prefDetail,detail,coverage);
+textureSurface.overlay('hydro','base',rivers,coverage,coverage);
+assert.deepEqual(shader.uniforms.atlasPrefecturesDetailRect.value.toArray(),rect);
+assert.deepEqual(shader.uniforms.atlasHydroBaseRect.value.toArray(),[0,0,1,1]);
+textureSurface.showOverlays({prefectures:true,hydro:false});
+assert.equal(shader.uniforms.atlasPrefecturesVisible.value,1);
+assert.equal(shader.uniforms.atlasHydroVisible.value,0);
+textureSurface.showOverlays({prefectures:false,hydro:true});
+assert.equal(shader.uniforms.atlasPrefecturesVisible.value,0);
+assert.equal(shader.uniforms.atlasHydroVisible.value,1);
+assert.equal(shader.uniforms.atlasPrefecturesDetail.value,prefDetail);
+assert.equal(textureSurface.material.map,ground);
+assert.deepEqual(released,[]);
+textureSurface.clearOverlays();
+assert.deepEqual(released.sort(),['hydro','pref-base','pref-detail']);
+assert.equal(shader.uniforms.atlasPrefecturesDetail.value,null);
+assert.equal(shader.uniforms.atlasHydroVisible.value,0);
+assert.equal(textureSurface.material.map,ground);
+let listener,received=0,overlay;const sent=[],parent={postMessage:packet=>sent.push(packet)};
+const child=protocol.createChild({parent,addEventListener:(name,fn)=>listener=fn},{
+  onState(){},onConfig(){},onSurface(){received++;},onOverlay(packet){overlay=packet;},
+});
+child.ready(4096,true);
+assert.equal(sent[0].layeredSurfaces,true);
 const good={channel:protocol.CHANNEL,type:'surface',sceneKey:'1080',renderId:1,quality:'base',url:'data:image/png;base64,AA==',bounds:coverage};
 for(const patch of [{url:'https://example.com/map.png'},{quality:'script'},{bounds:[40,70,165,-10]},{bounds:[40,-10,165,Infinity]}])listener({source:parent,data:{...good,...patch}});
 listener({source:{},data:good});assert.equal(received,0);
 listener({source:parent,data:good});assert.equal(received,1);
-console.log('PASS: full/detail texture and real terrain share Mercator coordinates at nine reference points; surface messages reject external URLs and invalid bounds.');
+const overlayPacket={...good,type:'surface-overlay',layer:'hydro'};
+for(const patch of [{layer:'opaque'},{url:'https://example.com/map.png'},{bounds:[40,70,165,-10]}]){
+  listener({source:parent,data:{...overlayPacket,...patch}});
+}
+assert.equal(overlay,undefined);
+listener({source:parent,data:overlayPacket});
+assert.equal(overlay.layer,'hydro');
+assert.notEqual(overlay.bounds,coverage);
+assert.equal(received,1);
+console.log('PASS: full/detail textures and independently visible layers align to the Mercator terrain; invalid surface and overlay messages are rejected.');

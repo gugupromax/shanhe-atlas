@@ -68,17 +68,17 @@ async function tileInventory(directory) {
   return files;
 }
 
-function makeManifest(files, inputs, adopted) {
+function makeManifest(files, inputs) {
   const version = 'v-' + hash(JSON.stringify({files, inputs})).slice(0, 16);
-  return { schema: 1, year: 741, version, directory: adopted ? '' : version, coverage, inputs, files };
+  return { schema: 2, year: 741, version, directory: version, coverage, inputs, files };
 }
 
 async function verifiedManifest() {
   const actual = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
   assert.match(actual.version, /^v-[a-f0-9]{16}$/);
-  assert.ok(actual.directory === '' || actual.directory === actual.version, 'Invalid tile asset directory');
+  assert.ok(actual.schema === 2 && actual.directory === actual.version, 'Rebuild 741 tiles for independent 3D layers.');
   const files = await tileInventory(path.join(destination, actual.directory));
-  const expected = makeManifest(files, await inputHashes(), actual.directory === '');
+  const expected = makeManifest(files, await inputHashes());
   assert.deepEqual(actual.inputs, expected.inputs, 'Tile inputs have changed. Rebuild the complete tile set.');
   assert.deepEqual(actual, expected, 'Manifest and on-disk tile contents differ.');
   return actual;
@@ -162,7 +162,7 @@ async function configureSource(page, tier) {
     };
     try {
       await JiangshanMapSurface.create({ app: atlasApp, svg: source })
-        .render({ bounds: coverage, width: 2048, height: 2048, screenLabels: true });
+        .render({ layer: 'ground', bounds: coverage, width: 2048, height: 2048, screenLabels: true });
     } catch (error) {
       if (error !== captured) throw error;
     } finally {
@@ -173,6 +173,9 @@ async function configureSource(page, tier) {
     if (window.tang741BuildSvg.localName !== 'svg') throw new Error('地图 SVG 无法解析。');
     if (window.tang741BuildSvg.querySelector('#grp-region-labels text, #grp-settlements text.name, #grp-settlements .pass-gate-icon, #grp-settlements .is-county .dot')) {
       throw new Error('741 年屏幕文字或标记仍留在瓦片底图中。');
+    }
+    if (window.tang741BuildSvg.querySelector('#grp-prefectures > *, #grp-rivers > *, #grp-tang741-circuit-guides > *, #grp-settlements .is-admin-prefecture')) {
+      throw new Error('独立地形图层仍留在 741 年瓦片底图中。');
     }
     return {
       countyDots: Array.from(source.querySelectorAll('.settlement-node.is-county'))
@@ -251,15 +254,7 @@ async function build() {
     return;
   }
   if (process.argv.includes('--adopt-existing')) {
-    // One-time import of an existing local tile set. Subsequent rebuilds
-    // are versioned, and the original asset URLs remain usable by older pages.
-    const alreadyExists = await fs.stat(manifestPath).then(() => true, error => {
-      if (error.code !== 'ENOENT') throw error;
-      return false;
-    });
-    assert.equal(alreadyExists, false, 'A tile manifest already exists.');
-    await replaceManifest(makeManifest(await tileInventory(destination), await inputHashes(), true));
-    return;
+    throw new Error('旧瓦片包含已合成的图层，请运行完整构建以生成分层底图。');
   }
   const { chromium } = dependency('playwright');
   const sharp = dependency('sharp');
@@ -320,7 +315,7 @@ async function build() {
       }
     }
     assert.deepEqual(await inputHashes(), inputs, 'Tile inputs changed during rasterization.');
-    const manifest = makeManifest(await tileInventory(staging), inputs, false);
+    const manifest = makeManifest(await tileInventory(staging), inputs);
     const published = path.join(destination, manifest.directory);
     try {
       await fs.rename(staging, published);

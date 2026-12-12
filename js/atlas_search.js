@@ -13,6 +13,7 @@
   const CORE_REGIME_CHARS = new Set(
     '齐宋梁陈魏吴楚燕赵韩秦晋鲁巴蜀越周代夏凉唐汉郑顺'.split('')
   );
+  const foldSearchText = (text) => String(text || '').toLowerCase().replace(/['’‘`\-_.\s]+/g, '');
 
   class AtlasSearchMixin {
     // ---------------- Global Quick Search ----------------
@@ -532,60 +533,44 @@
         eventEntries.push(lmEntry);
       }
 
-      const foldIdx = (s) =>
-        String(s || '')
-          .toLowerCase()
-          .replace(/['’‘`\-_.\s]+/g, '');
-      for (const item of entries) {
-        const tZh = item.titleZh.toLowerCase();
-        const tEn = item.titleEn.toLowerCase();
-        const bareZh = this._stripPromptParenthetical(item.titleZh).toLowerCase();
-        const bareEn = this._stripPromptParenthetical(item.titleEn).toLowerCase();
-        const mZh = (item.modernZh || '').toLowerCase();
-        const mZhParts = mZh ? mZh.split(/[·/、]/) : null;
-        const mEn = (item.modernEn || '').toLowerCase();
-        Object.defineProperty(item, '_q', {
-          value: {
-            tZh,
-            tEn,
-            bareZh,
-            bareEn,
-            mZh,
-            mZhParts,
-            mEn,
-            tEnFold: foldIdx(tEn),
-            mEnFold: mEn ? foldIdx(mEn) : '',
-            aliasesFold: item.aliases ? item.aliases.map(foldIdx) : null,
-            altZhPairs: item.altTitlesZh
-              ? item.altTitlesZh.map((raw) => [raw, raw.toLowerCase()])
-              : null,
-            altEnPairs: item.altTitlesEn
-              ? item.altTitlesEn.map((raw) => [raw, foldIdx(raw)])
-              : null,
-            keywordsFold: foldIdx(item.keywords),
-          },
-          enumerable: false,
-          configurable: true,
-        });
-      }
+      for (const item of entries) this._cacheSearchTerms(item);
 
       this.searchIndex = entries;
       return entries;
+    }
+
+    _cacheSearchTerms(item) {
+      const tZh = item.titleZh.toLowerCase();
+      const tEn = item.titleEn.toLowerCase();
+      const mZh = (item.modernZh || '').toLowerCase();
+      const mEn = (item.modernEn || '').toLowerCase();
+      const terms = {
+        tZh,
+        tEn,
+        bareZh: this._stripPromptParenthetical(item.titleZh).toLowerCase(),
+        bareEn: this._stripPromptParenthetical(item.titleEn).toLowerCase(),
+        mZh,
+        mEn,
+        mZhParts: mZh ? mZh.split(/[·/、]/) : null,
+        tEnFold: foldSearchText(tEn),
+        mEnFold: foldSearchText(mEn),
+        aliasesFold: item.aliases?.map(foldSearchText),
+        altZhPairs: item.altTitlesZh?.map((raw) => [raw, raw.toLowerCase()]),
+        altEnPairs: item.altTitlesEn?.map((raw) => [raw, foldSearchText(raw)]),
+        keywordsFold: foldSearchText(item.keywords),
+      };
+      Object.defineProperty(item, '_q', { value: terms, configurable: true });
+      return terms;
     }
 
     _parseChineseNumber(str) {
       if (!str) return null;
       if (/^\d+$/.test(str)) return Number(str);
       if (str === '元') return 1;
-      const map = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
-      if (str.length === 1) return map[str] || null;
-      if (str.startsWith('十')) return 10 + (map[str.slice(1)] || 0);
-      if (str.endsWith('十')) return (map[str[0]] || 0) * 10;
-      const parts = str.split('十');
-      if (parts.length === 2) {
-        return (map[parts[0]] || 0) * 10 + (map[parts[1]] || 0);
-      }
-      return null;
+      const digits = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+      if (str.length === 1 && digits[str]) return digits[str];
+      const tens = str.match(/^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/);
+      return tens ? (digits[tens[1]] || 1) * 10 + (digits[tens[2]] || 0) : null;
     }
 
     _getCompiledEraSpans() {
@@ -600,16 +585,17 @@
       const spans = HistoricalAtlasController.CHINESE_ERA_SPANS;
       // [span, lastYear] for the reference track and every regional track, so regimes
       // like Northern Wei (太和十八年) are searchable alongside the reference eras.
+      const yearBefore = (year) => year === 1 ? -1 : year - 1;
       const rawEraSpans = [
-        ...spans.map((sp, idx) => [sp, idx + 1 < spans.length ? spans[idx + 1][0] - 1 : 1948]),
+        ...spans.map((sp, idx) => [sp, idx + 1 < spans.length ? yearBefore(spans[idx + 1][0]) : 1948]),
         ...HistoricalAtlasController.REGIONAL_ERA_TRACKS.flatMap((t) =>
-          t.spans.map((sp, idx) => [sp, idx + 1 < t.spans.length ? t.spans[idx + 1][0] - 1 : t.until])
+          t.spans.map((sp, idx) => [sp, idx + 1 < t.spans.length ? yearBefore(t.spans[idx + 1][0]) : t.until])
         ),
       ];
       const compiled = rawEraSpans.map(([sp, endY]) => {
         const [startY, prefix, baseNum = 1, monarchZh = '', monarchEn = ''] = sp;
         const shortMonarch = monarchZh
-          .replace(/^(?:西|东|北|南|南朝|武周)/, '')
+          .replace(/^(?:南朝|武周|西|东|北|南)/, '')
           .replace(/^汉高帝$/, '汉高祖');
         const dynPfx = ERA_DYNASTY_PREFIXES.find((dp) => prefix.startsWith(dp)) || '';
         const eraOnly = dynPfx ? prefix.slice(dynPfx.length) : prefix;
@@ -695,24 +681,28 @@
             score: 135,
           });
         }
+        return hits;
       }
 
-      const isYuanNian = /[元][年载]$/.test(trimmed);
       const q = trimmed.replace(/[年载]$/, '');
       if (!q) return hits;
+      const compiledSpans = this._getCompiledEraSpans();
+      const compactQuery = q.replace(/[·\s]/g, '');
+      const isYuanNian = /元[年载]$/.test(trimmed) && !compiledSpans.some((span) =>
+        [span.eraOnly, span.prefix, span.fullCombo, span.shortCombo].includes(compactQuery)
+      );
       const numMatch = isYuanNian
         ? [q, q.slice(0, -1), '元']
         : q.match(/^(.*?)([一二三四五六七八九十]+|\d+)$/);
       const prefixQ = (numMatch ? numMatch[1] : q).replace(/[·\s]/g, '');
       if (!prefixQ) return hits;
-      const qLower = trimmed.toLowerCase();
+      const yearNum = numMatch ? this._parseChineseNumber(numMatch[2]) : null;
+      if (numMatch && yearNum === null) return hits;
+      const qLower = (numMatch ? prefixQ : trimmed).toLowerCase();
       const isLatinQuery = qLower.length >= 3 && /[a-z]/i.test(qLower);
       const qFoldEra = isLatinQuery ? qLower.replace(/['’‘`\-_.\s]+/g, '') : '';
-      const yearNum = numMatch ? this._parseChineseNumber(numMatch[2]) : null;
       if (
-        !directYrMatch &&
         yearNum === null &&
-        !isYuanNian &&
         !/[年载]$/.test(trimmed) &&
         prefixQ.length < 2
       ) {
@@ -727,7 +717,7 @@
         return at >= 0 && at + prefixQ.length > s.length - tailLen;
       };
 
-      for (const c of this._getCompiledEraSpans()) {
+      for (const c of compiledSpans) {
         const {
           sp,
           endY,
@@ -783,7 +773,7 @@
           }
           const targetNum = yearNum !== null ? yearNum : baseNum;
           const targetY = startY + (targetNum - baseNum);
-          if (targetY >= startY && targetY <= endY + 5) {
+          if (targetY !== 0 && targetY >= startY && targetY <= endY + 5) {
             const dIdx = this._findDynastyIndex(targetY);
             const d = this.dynasties[dIdx];
             const label = this._formatSpanEraZh(sp, targetNum);
@@ -866,12 +856,8 @@
       const normQ = /[\u4e00-\u9fff]/.test(rawTrim) ? this._toHans(rawTrim) : rawTrim;
       const q = normQ.toLowerCase();
       if (!q) return [];
-      const fold = (s) =>
-        String(s || '')
-          .toLowerCase()
-          .replace(/['’‘`\-_.\s]+/g, '');
       const isAscii = /[a-z]/i.test(q) && !/[\u4e00-\u9fa5]/.test(q);
-      const qFold = isAscii ? fold(q) : '';
+      const qFold = isAscii ? foldSearchText(q) : '';
       // Additional event fallback only; existing query normalization and scores stay intact.
       const pinyinQuery = this._eventPinyinQuery(q);
       const base = this._ensureSearchIndex();
@@ -885,15 +871,8 @@
         let matchedAltZh = null;
         let matchedAltEn = null;
         let matchedByKeywordOnly = false;
-        const iq = item._q;
-        const tZh = iq ? iq.tZh : item.titleZh.toLowerCase();
-        const tEn = iq ? iq.tEn : item.titleEn.toLowerCase();
-        const bareZh = iq ? iq.bareZh : this._stripPromptParenthetical(item.titleZh).toLowerCase();
-        const bareEn = iq ? iq.bareEn : this._stripPromptParenthetical(item.titleEn).toLowerCase();
-        const mZh = iq ? iq.mZh : (item.modernZh || '').toLowerCase();
-        const mEn = iq ? iq.mEn : (item.modernEn || '').toLowerCase();
-        const tEnFold = isAscii ? (iq ? iq.tEnFold : fold(tEn)) : '';
-        const mEnFold = isAscii ? (iq ? iq.mEnFold : fold(mEn)) : '';
+        const terms = item._q || this._cacheSearchTerms(item);
+        const { tZh, tEn, bareZh, bareEn, mZh, mEn, tEnFold, mEnFold } = terms;
         if (tZh === q || tEn === q) {
           score = item.kind === 'dynasty' ? 108 : item.kind === 'polity' ? 104 : 100;
         } else if (bareZh && (bareZh === q || bareEn === q)) {
@@ -903,7 +882,7 @@
         } else if (
           mZh &&
           (mZh === q ||
-            (iq ? iq.mZhParts && iq.mZhParts.includes(q) : mZh.split(/[·/、]/).includes(q)) ||
+            terms.mZhParts.includes(q) ||
             mEn === q)
         ) {
           score = 96;
@@ -920,7 +899,7 @@
               a === q ||
               (isAscii &&
                 qFold.length >= 3 &&
-                (iq && iq.aliasesFold ? iq.aliasesFold[idx] : fold(a)) === qFold)
+                terms.aliasesFold[idx] === qFold)
           )
         ) {
           score = item.kind === 'dynasty' ? 103 : item.kind === 'polity' ? 95 : 92;
@@ -952,15 +931,11 @@
           item.kind === 'event' &&
           q.length >= 2 &&
           ((item.altTitlesZh &&
-            (matchedAltZh = iq && iq.altZhPairs
-              ? (iq.altZhPairs.find((pair) => pair[1].includes(q)) || [])[0] || null
-              : item.altTitlesZh.find((at) => at.toLowerCase().includes(q)))) ||
+            (matchedAltZh = terms.altZhPairs.find((pair) => pair[1].includes(q))?.[0])) ||
             (isAscii &&
               qFold.length >= 4 &&
               item.altTitlesEn &&
-              (matchedAltEn = iq && iq.altEnPairs
-                ? (iq.altEnPairs.find((pair) => pair[1].includes(qFold)) || [])[0] || null
-                : item.altTitlesEn.find((at) => fold(at).includes(qFold)))))
+              (matchedAltEn = terms.altEnPairs.find((pair) => pair[1].includes(qFold))?.[0])))
         ) {
           score = 74;
         } else if (
@@ -974,7 +949,7 @@
           item.keywords.includes(q) ||
           (isAscii &&
             qFold.length >= 4 &&
-            (iq ? iq.keywordsFold : fold(item.keywords)).includes(qFold))
+            terms.keywordsFold.includes(qFold))
         ) {
           if (
             (hasEraMatch && (item.kind === 'city' || item.kind === 'event')) ||

@@ -53,6 +53,15 @@ async function runApiSearchSuite(ctx) {
   const luoyangHit = ctrl.resolvePlace('洛阳', 741);
   assert(xianHit && xianHit.kind === 'city', `Expected '西安' to resolve to city, got ${JSON.stringify(xianHit)}`);
   assert(luoyangHit && luoyangHit.kind === 'city', `Expected '洛阳' to resolve to city, got ${JSON.stringify(luoyangHit)}`);
+  for (const [query, name] of [
+    ['海南省', '海南省'], ['青海省', '青海省'], ['黑龙江', '黑龙江省'],
+    ['Guangxi', '广西壮族自治区'], ['Anhui', '安徽省'],
+  ]) {
+    const hit = ctrl.resolvePlace(query, 2026);
+    assert(hit && hit.kind === 'province' && hit.name === name, `Expected ${query} to resolve to ${name}`);
+  }
+  assert.strictEqual(ctrl.resolvePlace('河东道', 741)?.name, '河东道');
+  assert.strictEqual(ctrl.resolvePlace('南京', 1855)?.name, '天京');
 
   // CUJ 9b: 1D Same-Year Multi-Stop Poetic Route (?year=763&place=剑外,巴峡,巫峡,襄阳,洛阳)
   const dufu763 = ctrl.inspect({ year: 763, place: '剑外,巴峡,巫峡,襄阳,洛阳' });

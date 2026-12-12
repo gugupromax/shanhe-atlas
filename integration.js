@@ -26,12 +26,13 @@
       }))
       .filter(city => city.name && validCoord(city.coord));
   }
-  function tangTileTier(app, layers, protocol) {
+  function tangTileTier(app, layers, protocol, layered = false) {
+    const required = ['polities','settlements','corridors','modernProvinces','milestones'];
+    if (!layered) required.push('prefectures','hydro');
     if (app.year !== 741 || app.locale !== 'zh' || protocol === 'file:' ||
         app.activePerson || app.activeCustomRoute || app.activeTrace || app.activePolity ||
         layers.modernProvinceNames ||
-        !['polities','settlements','prefectures','corridors','hydro','modernProvinces','milestones']
-          .every(name => layers[name] === true)) return null;
+        !required.every(name => layers[name] === true)) return null;
     const classes = app.svg.classList;
     if (classes.contains('is-tang741-counties')) return 'near';
     return classes.contains('is-tang741-overview') || !classes.contains('is-zoomed-cities') ? 'far' : 'mid';
@@ -313,6 +314,10 @@
     let surfaceTimer, surfaceRequest = 0, surfaceKey = '', surfaceBaseKey = '', surfaceBasePendingId = -1;
     let surfaceGeneration = 0, surfaceRenderJob = null, queuedSurface = null;
     let detailAcknowledged = false;
+    let layeredSurfaces = false, lastLayerState = null;
+    let overlayTimer, overlayView, overlayRendering = false, overlayId = 0;
+    const sentOverlays = new Map();
+    const overlayLayers = ['prefectures', 'hydro'];
     let startupTimer, presented = false;
     let pendingChildCamera = null;
     const changsheArt = new Map();
@@ -469,6 +474,11 @@
     }
     function suspendSurface() {
       clearTimeout(surfaceTimer);
+      clearTimeout(overlayTimer);
+      overlayView = null;
+      for (const [slot, record] of sentOverlays) {
+        if (!record.applied) sentOverlays.delete(slot);
+      }
       surfaceRequest++;
       surfaceGeneration++;
       // An in-flight base may be dropped when the child goes inactive. Retry it on return.
@@ -501,6 +511,61 @@
       if (changsheArt.get(kind) === request) changsheArt.delete(kind);
       return null;
     }
+    function queueOverlays(sceneKey, cameraView) {
+      if (!layeredSurfaces || !active || pendingChildCamera || surfaceBaseKey !== sceneKey) return;
+      const bounds = detailBounds(cameraView);
+      if (!lastTileTier && ((baseDrawAck && surfaceBasePendingId >= 0) || (!detailAcknowledged && bounds))) return;
+      overlayView = { sceneKey, bounds };
+      clearTimeout(overlayTimer);
+      overlayTimer = setTimeout(renderOverlays, 0);
+    }
+    async function renderOverlays() {
+      if (overlayRendering || !overlayView) return;
+      const { sceneKey, bounds } = overlayView;
+      overlayView = null;
+      const generation = surfaceGeneration;
+      const current = () => active && sceneKey === lastSceneKey && generation === surfaceGeneration && !pendingChildCamera;
+      overlayRendering = true;
+      try {
+        for (const quality of ['base', 'detail']) {
+          const extent = quality === 'base' ? surfaceBounds : bounds;
+          if (!extent) continue;
+          const limit = Math.min(quality === 'base' ? 1024 : 3072, detailTextureLimit);
+          const extentKey = JSON.stringify(extent);
+          for (const layer of overlayLayers) {
+            if (!current()) return;
+            const slot = layer + '/' + quality;
+            if (!lastLayerState?.[layer] || sentOverlays.get(slot)?.extentKey === extentKey) continue;
+            const capture = bitmap => mapSurface.render({ layer, bounds: extent, width: limit, height: limit,
+              bitmap, screenPasses: true, screenAdmin: true, screenLabels: app.year === 741 });
+            const renderId = ++overlayId;
+            const send = image => {
+              if (!current()) { image.bitmap?.close(); return; }
+              post({ type: 'surface-overlay', sceneKey, layer, quality, renderId, ...image });
+              sentOverlays.set(slot, { extentKey, renderId });
+            };
+            try {
+              send(await capture(surfaceBitmaps));
+            } catch (error) {
+              if (!current()) return;
+              if (error.name === 'DataCloneError' && surfaceBitmaps) {
+                surfaceBitmaps = false;
+                try { send(await capture(false)); } catch (fallbackError) { console.warn('3D overlay:', fallbackError); }
+              } else console.warn('3D overlay:', error);
+            }
+          }
+        }
+      } finally {
+        overlayRendering = false;
+        if (overlayView) overlayTimer = setTimeout(renderOverlays, 0);
+      }
+    }
+    function syncLayeredRelief() {
+      const showRelief = active && layeredSurfaces;
+      if (Boolean(app.fusionLayered) === showRelief) return;
+      app.fusionLayered = showRelief;
+      if (app.terrainMode === false) app.toggleTerrainMode(false);
+    }
     function requestSurface(sceneKey, cameraView, immediate = false) {
       if (pendingChildCamera || lastTileTier) return;
       const key = JSON.stringify([sceneKey, cameraView]);
@@ -525,7 +590,8 @@
             if (parentBattle && app.year === 1128 && app.locale === 'zh' && size === 1024 && surfaceBitmaps)
               base = await readChangsheArt('base', surfaceBounds);
             if (!base) base = await mapSurface.render({ bounds: surfaceBounds, width: size, height: size,
-              bitmap: surfaceBitmaps, screenPasses: true, screenAdmin: true, screenLabels: app.year === 741 });
+              layer: layeredSurfaces ? 'ground' : undefined, bitmap: surfaceBitmaps,
+              screenPasses: true, screenAdmin: true, screenLabels: app.year === 741 });
             if (!currentScene()) { base.bitmap?.close(); return; }
             surfaceBasePendingId = request * 2;
             post({ type: 'surface', quality: 'base', sceneKey, renderId: request * 2, renderMs: root.performance.now() - started, ...base });
@@ -549,7 +615,8 @@
               detail = await readChangsheArt('near', changsheNearBounds);
           }
           if (!detail) detail = await mapSurface.render({ bounds, width: detailTextureLimit, height: detailTextureLimit,
-            bitmap: surfaceBitmaps, screenPasses: true, screenAdmin: true, screenLabels: app.year === 741 });
+            layer: layeredSurfaces ? 'ground' : undefined, bitmap: surfaceBitmaps,
+            screenPasses: true, screenAdmin: true, screenLabels: app.year === 741 });
           if (!currentScene() || request !== surfaceRequest) { detail.bitmap?.close(); return; }
           post({ type: 'surface', quality: 'detail', sceneKey, renderId: request * 2 + 1, renderMs: root.performance.now() - started, ...detail });
         } catch (error) {
@@ -615,7 +682,8 @@
       if (!ready) return;
       const layerState = layers();
       if (app.year !== 741) tilesFailed = false;
-      const tileTier = tilesPackaged && !tilesFailed ? tangTileTier(app, layerState, root.location.protocol) : null;
+      const tileTier = layeredSurfaces && tilesPackaged && !tilesFailed
+        ? tangTileTier(app, layerState, root.location.protocol, layeredSurfaces) : null;
       const passLayerActive = layerState.corridors && !app.challenge;
       const revealPasses = passLayerActive && app.camera?.w <= 500;
       const area = app.activeMapArea;
@@ -634,24 +702,29 @@
       ];
       // Scene identity excludes raw camera coordinates, activation and transport sequence.
       // The child can retain its textures and labels while applying a view-only update.
-      const sceneKey = JSON.stringify([app.year, layerState, selection, app.locale,
+      const overlayChanged = layeredSurfaces && overlayLayers.some(layer => layerState[layer] !== lastLayerState?.[layer]);
+      lastLayerState = layerState;
+      const groundLayers = layeredSurfaces ? { ...layerState, prefectures: true, hydro: true } : layerState;
+      const sceneKey = JSON.stringify([app.year, groundLayers, selection, app.locale,
         id(app.lastRenderedSnap), id(person), id(app.activeCustomRoute), screenHighlight ? '' : id(area), adminDetail, tileTier, revealPasses, app.activeHydroMask,
-        app.activeSettlementMask, app.activeCorridorMask, app.svg.classList.contains('is-awaiting-snapshot')]);
-      const signature = JSON.stringify([active, cameraView, sceneKey, screenHighlight ? id(area) : '']);
+        app.activeSettlementMask, app.activeCorridorMask, app.svg.classList.contains('is-awaiting-snapshot'), layeredSurfaces]);
+      const signature = JSON.stringify([active, cameraView, sceneKey, layerState, screenHighlight ? id(area) : '']);
       if (!force && signature === lastSignature) {
         if (active && !surfaceKey) requestSurface(sceneKey, cameraView);
         return;
       }
       lastSignature = signature;
-      const fullScene = active && (force || sceneKey !== lastSceneKey);
-      if (sceneKey !== lastSceneKey) {
+      const sceneChanged = sceneKey !== lastSceneKey;
+      const fullScene = active && (force || sceneChanged || overlayChanged);
+      if (sceneChanged) {
         if (active && !presented && lastSceneKey && baseDrawAck) armTerrainStartup('map');
         surfaceGeneration++; surfaceBaseKey = ''; surfaceBasePendingId = -1;
         surfaceKey = ''; detailAcknowledged = false;
+        sentOverlays.clear();
       }
       lastSceneKey = sceneKey;
       lastTileTier = tileTier;
-      post({ type: 'state', active, reason, seq: ++sequence, sceneKey, year: Math.round(app.year),
+      post({ type: 'state', active, layered: layeredSurfaces, reason, seq: ++sequence, sceneKey, year: Math.round(app.year),
         ...cameraView, locations: fullScene ? locations() : [], selection,
         adminLabels: fullScene && !parentBattle
           ? root.JiangshanMapSurface.adminScreenLabels(app, node => root.getComputedStyle(node)) : [],
@@ -661,7 +734,10 @@
         areaHighlight: screenHighlight ? area?.highlight : null,
         areaHighlightId: screenHighlight ? id(area) : 0,
         layers: layerState });
-      if (active) requestSurface(sceneKey, cameraView, reason === 'activate' && !presented);
+      const settledChange = sceneChanged && reason === 'controller' && !parentBattle &&
+        !app.isScrubbing && !app.playing;
+      if (active) requestSurface(sceneKey, cameraView, (reason === 'activate' && !presented) || settledChange);
+      queueOverlays(sceneKey, cameraView);
     }
     function schedule(reason = 'controller') {
       if (applyingChild) return;
@@ -730,6 +806,7 @@
         root.performance?.mark?.('atlas-3d:open');
       }
       active = Boolean(next);
+      syncLayeredRelief();
       if (!active) {
         const camera = pendingChildCamera;
         pendingChildCamera = null;
@@ -825,11 +902,14 @@
         ready = true;
         surfaceBitmaps = message.surfaceBitmaps === true && typeof root.createImageBitmap === 'function';
         baseDrawAck = message.baseDrawAck === true;
+        layeredSurfaces = !parentBattle && message.layeredSurfaces === true;
+        syncLayeredRelief();
         detailTextureLimit = Number.isSafeInteger(message.maxTextureSize) && message.maxTextureSize > 0
           ? Math.min(3072, message.maxTextureSize) : 3072;
         if (active && !presented) armTerrainStartup('map');
         tilesFailed = false;
         surfaceBaseKey = ''; surfaceBasePendingId = -1; surfaceKey = ''; surfaceRequest++; surfaceGeneration++;
+        sentOverlays.clear();
         configure();
         if (parentBattle) post({ type:'battle-cast', stage:battleCastStage, progress:battleProgress, follow:followParty });
         if (parentBattle && latestArmies) post(latestArmies);
@@ -848,9 +928,18 @@
       } else if (message.type === 'surface-applied' && message.quality === 'detail' && active &&
                  message.sceneKey === lastSceneKey && message.renderId === surfaceRequest * 2 + 1) {
         detailAcknowledged = true;
+        queueOverlays(lastSceneKey, readView(app, app.svg.getBoundingClientRect()));
       } else if (message.type === 'tiles-ready' && active && lastTileTier && message.sceneKey === lastSceneKey) {
         surfaceBaseKey = message.sceneKey;
         if (!presented) presentTerrain(true);
+        queueOverlays(lastSceneKey, readView(app, app.svg.getBoundingClientRect()));
+      } else if ((message.type === 'surface-overlay-applied' || message.type === 'surface-overlay-error') &&
+                 message.sceneKey === lastSceneKey) {
+        const slot = message.layer + '/' + message.quality;
+        const overlay = sentOverlays.get(slot);
+        if (overlay?.renderId !== message.renderId) return;
+        if (message.type === 'surface-overlay-applied') overlay.applied = true;
+        else sentOverlays.delete(slot);
       } else if (message.type === 'tiles-error' && active && lastTileTier && message.sceneKey === lastSceneKey) {
         tilesFailed = true;
         sync('controller', true);

@@ -14,7 +14,14 @@
   const latitude = (y) => (2 * Math.atan(Math.exp(y)) - Math.PI / 2) * 180 / Math.PI;
   const northY = mercatorY(north);
   const spanY = northY - mercatorY(south);
-  const grids = new Map([['mid', 3], ['near', 8]]);
+  const grids = new Map([['mid', 3], ['near', 8]].map(([tier, size]) => [
+    tier, {
+      size,
+      longitudes: Array.from({ length: size + 1 }, (_, col) => west + (east - west) * col / size),
+      latitudes: Array.from({ length: size + 1 }, (_, row) =>
+        row === 0 ? north : row === size ? south : latitude(northY - spanY * row / size)),
+    },
+  ]));
 
   async function loadManifest(fetch) {
     const response = await fetch(rootPath + 'manifest.json', {
@@ -22,9 +29,9 @@
     });
     if (!response.ok) throw new Error('无法读取唐 741 年瓦片清单。');
     const manifest = await response.json();
-    if (manifest.schema !== 1 || manifest.year !== 741 ||
+    if (manifest.schema !== 2 || manifest.year !== 741 ||
         !/^v-[a-f0-9]{16}$/.test(manifest.version) ||
-        (manifest.directory !== '' && manifest.directory !== manifest.version)) {
+        manifest.directory !== manifest.version) {
       throw new Error('唐 741 年瓦片清单版本无效。');
     }
     return manifest;
@@ -32,33 +39,26 @@
 
   function tileBounds(tier, row, col) {
     if (tier === 'far' && row === 0 && col === 0) return coverage.slice();
-    const size = grids.get(tier);
-    if (!size || !Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0 || row >= size || col >= size) return null;
-    return [
-      west + (east - west) * col / size,
-      row + 1 === size ? south : latitude(northY - spanY * (row + 1) / size),
-      west + (east - west) * (col + 1) / size,
-      row === 0 ? north : latitude(northY - spanY * row / size),
-    ];
+    const grid = grids.get(tier);
+    if (!grid || !Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0 || row >= grid.size || col >= grid.size) return null;
+    const { longitudes, latitudes } = grid;
+    return [longitudes[col], latitudes[row + 1], longitudes[col + 1], latitudes[row]];
   }
 
   function plan(tier, bounds) {
-    const size = grids.get(tier);
-    if (!size || !Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite)) return null;
+    const grid = grids.get(tier);
+    if (!grid || !Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite)) return null;
     const w = Math.max(west, bounds[0]);
     const s = Math.max(south, bounds[1]);
     const e = Math.min(east, bounds[2]);
     const n = Math.min(north, bounds[3]);
     if (w >= e || s >= n) return null;
 
-    const xIndex = (lon) => size * (lon - west) / (east - west);
-    const yIndex = (lat) => size * (northY - mercatorY(lat)) / spanY;
-    // Inverse projection can introduce tiny rounding errors at an exact tile edge.
-    const snap = (value) => Math.abs(value - Math.round(value)) < 1e-9 ? Math.round(value) : value;
-    const minIndex = (edge) => Math.max(0, Math.min(size - 1, Math.floor(snap(edge))));
-    const maxIndex = (edge) => Math.max(0, Math.min(size - 1, Math.ceil(snap(edge)) - 1));
-    const colStart = minIndex(xIndex(w)), colEnd = Math.max(colStart, maxIndex(xIndex(e)));
-    const rowStart = minIndex(yIndex(n)), rowEnd = Math.max(rowStart, maxIndex(yIndex(s)));
+    const { longitudes, latitudes } = grid;
+    const colStart = longitudes.findIndex(edge => edge > w) - 1;
+    const colEnd = longitudes.findIndex(edge => edge >= e) - 1;
+    const rowStart = latitudes.findIndex(edge => edge < n) - 1;
+    const rowEnd = latitudes.findIndex(edge => edge <= s) - 1;
     const northwest = tileBounds(tier, rowStart, colStart);
     const southeast = tileBounds(tier, rowEnd, colEnd);
     const tiles = [];

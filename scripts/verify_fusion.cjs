@@ -45,6 +45,7 @@ const defaultLayers={polities:true,settlements:true,prefectures:true,corridors:t
 const stateApp={year:741,locale:'zh',svg:{classList:{contains:(name)=>name==='is-zoomed-cities'}}};
 const tileState={...good,year:741,tileTier:'mid',tileBounds:[100,30,120,40],areaHighlightId:4,areaHighlight:{segments:[[[109,33],[109.4,33.65]]]}};
 assert.equal(bridge.tangTileTier(stateApp,defaultLayers,'http:'),'mid');
+assert.equal(bridge.tangTileTier(stateApp,{...defaultLayers,prefectures:false,hydro:false},'http:',true),'mid');
 assert.equal(bridge.tangTileTier({...stateApp,year:742},defaultLayers,'http:'),null);
 assert.equal(bridge.tangTileTier(stateApp,{...defaultLayers,settlements:false},'http:'),null);
 assert.equal(bridge.tangTileTier(stateApp,defaultLayers,'file:'),null);

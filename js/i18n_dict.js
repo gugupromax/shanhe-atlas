@@ -27,7 +27,6 @@ window.EN_LOCALE = {
     "beyond_recorded": "(Outside realm / Unrecorded)",
     "trace_click_hint": "Click any dynasty to jump on map",
     "tick_now": "Now",
-    "trace_hint": "Click anywhere on the map to see which polities ruled that spot from 403 BCE to the present. Click any row to jump to that year.",
     "leg_neighbor": "Surrounding Polities",
     "leg_wall": "Great Wall",
     "leg_canal": "Grand Canal",

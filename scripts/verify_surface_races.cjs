@@ -22,6 +22,8 @@ function parentFixture(useTangTiles = false, tilesPackaged = true) {
     let active=true,ready=true,surfaceBitmaps=false,baseDrawAck=false,detailTextureLimit=3072,applyingChild=false,lastSignature='',lastSceneKey='',sequence=0;
     let startupTimer,surfaceTimer,surfaceRequest=0,surfaceKey='',surfaceBaseKey='',surfaceBasePendingId=-1;
     let surfaceGeneration=0,surfaceRenderJob=null,queuedSurface=null,presented=false,detailAcknowledged=false;
+    let layeredSurfaces=useTangTiles,lastLayerState=null,overlayTimer,overlayView,overlayRendering=false,overlayId=0;
+    const sentOverlays=new Map(),overlayLayers=['prefectures','hydro'];
     let pendingChildCamera=null;
     let lastTileTier=null,tilesFailed=false;
     const surfaceBounds=[40,-10,165,70],out=[],timers=new Map();let timerId=0,listener;
@@ -49,8 +51,8 @@ function parentFixture(useTangTiles = false, tilesPackaged = true) {
       if(!identifiers.has(value))identifiers.set(value,++nextIdentifier);
       return identifiers.get(value);
     };
-    let corridors=true;
-    const layers=()=>({polities:true,corridors});
+    let corridors=true,prefectures=true,hydro=true;
+    const layers=()=>({polities:true,corridors,prefectures,hydro});
     const tangTileTier=app=>useTangTiles&&app.year===741?'mid':null;
     const locations=()=>[];
     const configure=()=>{},announce=()=>{},presentTerrain=show=>{presented=show};
@@ -81,6 +83,7 @@ function parentFixture(useTangTiles = false, tilesPackaged = true) {
       showCounties(){counties=true;sync('child-view')},
       get picks(){return picks},get bitmaps(){return bitmaps},failNextTransfer(){failTransfer=true;},
       toggleCorridors(on){corridors=on;sync('controller')},
+      toggleOverlay(layer,on){if(layer==='prefectures')prefectures=on;else hydro=on;sync('controller')},
       async flush(){const pending=[...timers.values()];timers.clear();for(const fn of pending)await fn()},
       take(){return out.splice(0)},
       holdNextRender(){pause=true},releaseRender(){release()},get renders(){return renders},
@@ -172,30 +175,80 @@ function childFixture() {
   vm.runInNewContext(`
     const changsheAtlas=false;
     let atlasSurface,surfaceSceneKey='',surfaceLoads=0,surfaceBaseId=-1,surfaceDetailId=-1,pendingSurfaceDetail=null,pendingBaseDraw=null;
+    let overlayRenderIds=new Map(),fusionLayered=false;
     let fusionState=null,fusionPaintedKey=null,fusionLocations=[],fusionLayers={},fusionOverlays={},currentSnapshot=null,selectedEvent=null,historyYear=0;
     let desired={theta:0,phi:.7,distance:10,x:0,z:0},theta,phi,distance,target,fusionViewKey='',fusionStarted=true,fusionActive=true,dirty=false;
     let fusionViewTimer=null,partyViewTimer=null,followParty=false,partyCameraPending=false;const clearTimeout=()=>{};
     let tangTilePlanKey='',tangBaseApplied=false,tangAppliedTier='far',areaOverlay=null,areaOverlayId=0,adminLabelData=[],passLabelData=[];
-    const images=[],acks=[],applied=[],elements={},$=id=>elements[id]||(elements[id]={dataset:{},querySelector:()=>({})});
+    const images=[],acks=[],applied=[],overlayCalls=[],elements={},$=id=>elements[id]||(elements[id]={dataset:{},querySelector:()=>({})});
     const document={body:{dataset:{}}},dataset={bounds:[40,-10,165,70]},mapFrame={toWorld:(x,z)=>({x,z})},camera={fov:40,aspect:1};
     const terrain={visible:false},renderer={capabilities:{getMaxAnisotropy:()=>1}};
-    let heldBase;
-    atlasSurface={clearDetail(){},base(texture){heldBase?.dispose?.();heldBase=texture;applied.push(['base',texture.image.src])},detail(texture){applied.push(['detail',texture.image.src])}};
+    let heldBase,visibleLayers,labelBuilds=0,overlayClears=0;
+    atlasSurface={layeredSurfaces:true,clearDetail(){},base(texture){heldBase?.dispose?.();heldBase=texture;applied.push(['base',texture.image.src])},detail(texture){applied.push(['detail',texture.image.src])},
+      overlay(layer,quality,texture){overlayCalls.push([layer,quality,texture.image.src]);},
+      clearOverlays(){overlayClears++;},showOverlays(layers){visibleLayers=layers;}};
     const THREE={Texture:class{constructor(image){this.image=image}addEventListener(type,fn){if(type==='dispose')this.dispose=fn}}};
     class Image{constructor(){images.push(this)}}
-    const paintHistory=()=>{},rebuildMarkers=()=>{},constrainDesired=()=>{},requestAnimationFrame=()=>{};
+    const paintHistory=()=>{},rebuildMarkers=()=>{labelBuilds++;},constrainDesired=()=>{},requestAnimationFrame=()=>{};
     const fusion={applied(){},send:(type,message)=>acks.push({type,...message})};
     ${section(childSource, '  function applyOriginalSurface(surface){', '  function rebuildFusionPlaces(){')}
     globalThis.api={
       state(state){fusionState=state;applyFusionState(state)},get lastState(){return fusionState},
       surface:applyOriginalSurface,
+      overlay:applySurfaceOverlay,get overlayCalls(){return overlayCalls},
+      get visibleLayers(){return visibleLayers},get overlayClears(){return overlayClears},
+      get labelBuilds(){return labelBuilds},
       decode(index){images[index].onload()},
+      decodeFailed(index){images[index].onerror()},
       get count(){return images.length},
       get acks(){return acks.splice(0)},get applied(){return applied},
       get status(){return {visible:terrain.visible,scene:surfaceSceneKey,pending:pendingSurfaceDetail?.sceneKey,loading:!$('load-state').hidden}}
     };
   `, context);
   return context.api;
+}
+function checkLayeredSurface(){
+  const child=childFixture();
+  const state={active:true,sceneKey:'era-a',year:1080,layered:true,layers:{polities:true,prefectures:true,hydro:true},
+    center:[110,30],widthKm:100,locations:[],selection:{},adminLabels:[],passLabels:[]};
+  child.state(state);
+  const packet={sceneKey:state.sceneKey,renderId:2,quality:'base',bounds:[40,-10,165,70]};
+  child.overlay({...packet,layer:'prefectures',url:'prefectures-before-ground'});
+  child.decode(0);
+  assert.equal(child.visibleLayers,null,'cannot draw a new overlay on the previous ground texture');
+  child.surface({...packet,url:'ground'});
+  child.decode(1);
+  assert.equal(child.visibleLayers.prefectures,true);
+  const clears=child.overlayClears,labels=child.labelBuilds;
+  child.state({...state,layers:{...state.layers,prefectures:false}});
+  assert.equal(child.visibleLayers.prefectures,false);
+  assert.equal(child.visibleLayers.hydro,true);
+  assert.equal(child.overlayClears,clears);
+  assert.equal(child.labelBuilds,labels+1,'rebuild corresponding labels after a same-scene toggle');
+  assert.equal(child.overlayCalls.length,1);
+  assert.equal(child.applied.length,1,'visibility does not replace the base');
+  child.overlay({...packet,layer:'hydro',url:'earlier'});
+  child.overlay({...packet,layer:'hydro',renderId:4,url:'latest'});
+  child.decode(3);child.decode(2);
+  assert.equal(child.overlayCalls.at(-1)[2],'latest','late URL decode cannot replace a newer layer');
+  child.overlay({...packet,layer:'prefectures',quality:'detail',url:'decode-error'});
+  child.decodeFailed(4);
+  assert.ok(child.acks.some(ack=>ack.type==='surface-overlay-error'&&ack.layer==='prefectures'));
+  child.overlay({...packet,layer:'prefectures',quality:'detail',renderId:5,url:'decoded-while-flat'});
+  child.state({...state,active:false});
+  child.decode(5);
+  assert.equal(child.visibleLayers,null);
+  child.state(state);
+  assert.equal(child.overlayCalls.at(-1)[2],'decoded-while-flat');
+  assert.equal(child.visibleLayers.prefectures,true,'resume with the decoded overlay');
+  child.overlay({...packet,layer:'prefectures',quality:'detail',renderId:6,url:'old-year'});
+  child.state({...state,sceneKey:'era-b',year:1128});
+  child.decode(6);
+  assert.equal(child.overlayCalls.length,3);
+  assert.equal(child.visibleLayers,null);
+  const staleBitmap={closed:false,close(){this.closed=true;}};
+  child.overlay({...packet,layer:'hydro',bitmap:staleBitmap});
+  assert.ok(staleBitmap.closed,'close a transferred bitmap for a stale scene');
 }
 async function request(parent, child, year) {
   parent.activate(year);
@@ -204,9 +257,34 @@ async function request(parent, child, year) {
   await parent.flush();
   return parent.take().filter(value => value.type === 'surface');
 }
+async function checkIndependentLayerToggles() {
+  const parent = parentFixture();
+  parent.receive({ type: 'ready', layeredSurfaces: true });
+  await parent.flush();
+  const packets = parent.take();
+  const ground = packets.filter(packet => packet.type === 'surface');
+  assert.equal(ground.length, 2);
+  for (const packet of ground) parent.receive({ ...packet, type: 'surface-applied' });
+  await parent.flush();
+  const overlays = parent.take();
+  assert.equal(overlays.filter(packet => packet.type === 'surface-overlay').length, 4);
+  for (const layer of ['prefectures', 'hydro']) {
+    for (const enabled of [false, true]) {
+      parent.toggleOverlay(layer, enabled);
+      await parent.flush();
+      const update = parent.take();
+      assert.equal(update.length, 1, 'an already rendered layer changes visibility only');
+      assert.equal(update[0].type, 'state');
+      assert.equal(update[0].sceneKey, ground[0].sceneKey);
+      assert.equal(update[0].layers[layer], enabled);
+    }
+  }
+}
 function base(packets) { return packets.find(packet => packet.quality === 'base'); }
 
 (async function () {
+  await checkIndependentLayerToggles();
+  checkLayeredSurface();
   checkStartupDeadline();
   await checkChangsheArtRecovery();
   // Merely exporting/posting a base must not be treated as successful GPU application.
@@ -286,6 +364,8 @@ function base(packets) { return packets.find(packet => packet.quality === 'base'
   assert.equal(p2.cache, '', 'reloaded child must receive a base even for the unchanged scene');
   p2.take();await p2.flush();
   assert.ok(base(p2.take()), 'ready forces a fresh base export');
+  c2.state({ ...c2.lastState, sceneKey: '1081-layer-toggle', reason: 'controller' });
+  assert.equal(c2.status.loading, false, 'a same-year layer toggle does not cover the visible map');
   c2.state({ ...c2.lastState, sceneKey: '1081-counties', reason: 'child-view' });
   assert.equal(c2.status.loading, false, 'zoom refresh uses the visible cached map for the same year');
 
