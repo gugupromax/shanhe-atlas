@@ -483,6 +483,7 @@
       this.didPan = false;
       this.snapshotCache = {};
 
+      if (window.ATLAS_DESKTOP_DEFAULT_PHASE) performance.mark('atlas-desktop:layout-start');
       this._bindDom();
       this._runWithDeferredTypography(() => {
         this._applyCamera(true);
@@ -506,9 +507,10 @@
         }
         if (this.embed) this._initEmbedChrome();
       });
+      if (window.ATLAS_DESKTOP_DEFAULT_PHASE) performance.mark('atlas-desktop:layout-end');
       if (!this.embed) this._maybeShowStartGuide();
 
-      if (typeof window !== 'undefined' && !this._fullSnapshotsLoaded) {
+      if (typeof window !== 'undefined' && !this._fullSnapshotsLoaded && !window.ATLAS_DESKTOP_DEFAULT_PHASE) {
         setTimeout(() => this._ensureFullSnapshots(), 50);
       }
       if (!this._deferredLoadsHeld) this._releaseDeferredLoads();
@@ -9265,6 +9267,11 @@
       this._animateCameraTo(this._getDefaultCamera());
     }
 
+    _zoomWidth(width) {
+      // The battle shares this camera with the street-scale terrain view.
+      return Math.max(this.battleGeography ? 1 : 50, Math.min(1300, width));
+    }
+
     zoomBy(factor, clientX, clientY, animate = true) {
       if (!Number.isFinite(factor) || factor <= 0) return;
       this._recordGestureMove();
@@ -9275,7 +9282,7 @@
         clientX !== undefined && clientY !== undefined
           ? this._clientToSvgPoint(clientX, clientY, cam)
           : [cam.x + cam.w * 0.5, cam.y + cam.h * 0.5];
-      const nextW = Math.max(50, Math.min(1300, cam.w / factor));
+      const nextW = this._zoomWidth(cam.w / factor);
       const k = nextW / cam.w;
       const targetCam = {
         x: mx - (mx - cam.x) * k,
@@ -9605,7 +9612,7 @@
         const pinyinQuery = this._eventPinyinQuery(q);
         currentResults = this._queryQuickSearch(q);
         const pendingSearchData = [];
-        const adminSearch = this.year === 741 ? this._loadTang741Places?.() : this._loadPeriodAdminPlaces?.(true);
+        const adminSearch = this._loadSearchAdminPlaces();
         if (adminSearch) pendingSearchData.push(adminSearch);
         if (/[a-z]/i.test(q) && !this._hasEnDict()) {
           pendingSearchData.push(this._ensureEnglishLocale());
@@ -10209,7 +10216,7 @@
           // its existing sensitivity and per-event limit.
           const delta = e.ctrlKey ? rawDelta : Math.max(-220, Math.min(220, rawDelta));
           const factor = Math.exp(-delta * (e.ctrlKey ? 0.01 : 0.002));
-          const nextW = Math.max(50, Math.min(1300, this.camera.w / factor));
+          const nextW = this._zoomWidth(this.camera.w / factor);
           const k = nextW / this.camera.w;
           this.camera = {
             x: mx - (mx - this.camera.x) * k,
@@ -10312,7 +10319,7 @@
           const pts = Array.from(this.activePointers.values());
           const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
           const factor = dist / this.pinchState.startDist;
-          const nextW = Math.max(50, Math.min(1300, this.pinchState.camW / factor));
+          const nextW = this._zoomWidth(this.pinchState.camW / factor);
           const k = nextW / this.pinchState.camW;
           const midX = (pts[0].x + pts[1].x) * 0.5;
           const midY = (pts[0].y + pts[1].y) * 0.5;

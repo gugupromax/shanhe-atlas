@@ -54,8 +54,16 @@ def make_handler(token=None):
             request_path=posixpath.normpath(urllib.parse.unquote(urllib.parse.urlsplit(self.path).path))
             if request_path=='/__jiangshan_health__':
                 data=json.dumps({'project':PROJECT}).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data);return
-            if any(part in {'.runtime','.git','.agents','.codex'} for part in request_path.split('/')):self.send_error(404);return
             super().do_GET()
+        def send_head(self):
+            parts=Path(self.translate_path(self.path)).relative_to(ROOT).parts
+            private={'.runtime','.git','.agents','.codex'}
+            if any(part.casefold() in private for part in parts) or (
+                parts and (parts[0] in {'发布准备','工作树','_归档','证据'} or parts[0].startswith('桌面版'))
+            ):
+                self.send_error(404)
+                return None
+            return super().send_head()
         def do_POST(self):
             if token is None or self.path!='/__jiangshan_stop__' or self.headers.get('X-Jiangshan-Token')!=token:self.send_error(403);return
             data=b'{"stopping":true}';self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)

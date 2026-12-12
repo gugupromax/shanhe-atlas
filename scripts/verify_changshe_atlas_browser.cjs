@@ -262,7 +262,9 @@ async function checkScale(geographic,near) {
     const [lon,lat]=app.projector.toGeo(c.x+c.w/2,c.y+c.h/2);
     const [end]=app.projector.toGeo(c.x+c.w/2+units,c.y+c.h/2);
     const halfArc=Math.cos(lat*Math.PI/180)*Math.sin((end-lon)*Math.PI/360);
-    return {label:parseFloat(document.getElementById('scale-label-text').textContent),
+    const scaleText=document.getElementById('scale-label-text').textContent.trim();
+    const meters=/\d\s*(?:m|米)$/i.test(scaleText);
+    return {label:parseFloat(scaleText)/(meters?1000:1),
       km:12742*Math.asin(Math.abs(halfArc))};
   });
   assert.ok(Math.abs(label-km)<Math.max(.05,km*.06),'Scale label '+label+' km for '+km.toFixed(1)+' km on map');
@@ -331,10 +333,32 @@ async function desktop(browser,base) {
     const before=await geographic.evaluate(()=>({...window.atlasApp.camera}));
     await waitDetail(terrain,null);
     await checkScale(geographic,false);
+    const checkOverviewDots=()=>terrain.evaluate(()=>{
+      const canvas=document.querySelector('#canvas-host canvas').getBoundingClientRect();
+      return ['长社','南阳','陕州','鄢陵'].map(name=>{
+        const dot=document.querySelector('.battle-city-dot[data-city="'+name+'"]');
+        if(!dot || getComputedStyle(dot).visibility!=='visible' || !dot.getClientRects().length)return {name};
+        const box=dot.getBoundingClientRect(), x=box.x+box.width/2,y=box.y+box.height/2;
+        const city=window.testTerrainScene.getObjectByName('ChangsheCity:'+name);
+        const center=city.getWorldPosition(new THREE.Vector3()).project(window.testTerrainCamera);
+        const error=Math.hypot(x-(canvas.x+(center.x+1)*canvas.width/2),y-(canvas.y+(1-center.y)*canvas.height/2));
+        return {name,error,x,y};
+      });
+    });
+    const overviewDots=await checkOverviewDots();
+    assert.ok(overviewDots.every(dot=>dot.error<3),JSON.stringify(overviewDots));
     await capture(page,'宋金全国形势');
+    const overviewCanvas=await canvas.boundingBox();
+    await page.mouse.move(overviewCanvas.x+overviewCanvas.width*.4,overviewCanvas.y+overviewCanvas.height*.55);
+    await page.mouse.down();
+    await page.mouse.move(overviewCanvas.x+overviewCanvas.width*.4+40,overviewCanvas.y+overviewCanvas.height*.55+12,{steps:8});
+    await page.mouse.up();
+    await terrain.waitForFunction(x=>Math.abs(document.querySelector('.battle-city-dot[data-city="长社"]').getBoundingClientRect().x-x)>8,overviewDots[0].x);
+    assert.ok((await checkOverviewDots()).every(dot=>dot.error<3),'Overview dots stay on their cities after panning');
     await page.locator(selector('shanzhou')).click();
     await geographic.waitForFunction(width=>window.atlasApp.camera.w<width*.5,before.w);
     await waitForCity(terrain,'陕州',true);
+    await terrain.locator('.battle-city-dot[data-city="陕州"]').waitFor({state:'hidden'});
     await waitDetail(terrain,111.19);
     await checkScale(geographic,true);
     await setCastStage(page,terrain,'relieved');
@@ -419,6 +443,7 @@ async function mobile(browser,base,flat) {
       await retry.click();
       await reloaded;
       await retry.waitFor({timeout:30000});
+      await atlas.locator('.changshe-town-dot[data-town="shanzhou"]').waitFor({state:'visible'});
       await atlas.locator('.changshe-towns button').filter({hasText:'陕州'}).click();
       assert.match(await page.locator('#situation-front-2').innerText(),/李彦仙/);
       await page.locator('#situation-close').click();
@@ -494,7 +519,10 @@ async function followStory(browser,base){
     assert.ok(Math.hypot(flatLater[0]-flatStart[0],flatLater[1]-flatStart[1])>.01,'Flat travel marker advances even when its camera follows');
     await page.clock.fastForward(19000);
     await expectFocus('yanling','yanling');
-    await flatParty.waitFor({state:'hidden'});
+    await flatParty.waitFor();
+    const outside=await flatPosition();
+    const city=await atlas.evaluate(()=>atlasApp.projector.toScreen(114.18,34.1));
+    assert.ok(Math.hypot(city[0]-outside[0],city[1]-outside[1])>.01,'Flat meeting marker stays outside Yanling');
     await action(2).click();
     await action(3).click();
     await page.locator('#scene-dialog form button').click();
@@ -541,7 +569,34 @@ async function riverBattle(browser,base){
     await page.clock.fastForward(16000);
     await action(1).click();
     await page.clock.fastForward(21000);
+    const meetingState=()=>terrain.evaluate(()=>{
+      const scene=window.testTerrainScene;
+      const city=scene.getObjectByName('ChangsheCity:鄢陵');
+      const party=scene.getObjectByName('ChangsheCast:zhao');
+      const yue=scene.getObjectByName('ChangsheArmy:yue');
+      const horses=party.getObjectByName('party-horses');
+      const walls=new THREE.Box3().setFromObject(city.getObjectByName('city-walls'));
+      const box=new THREE.Box3().setFromObject(horses);
+      const zhao=party.getWorldPosition(new THREE.Vector3()), commander=yue.getWorldPosition(new THREE.Vector3());
+      return {
+        uuid:party.uuid,x:zhao.x,z:zhao.z,
+        outside:box.max.x<walls.min.x||box.min.x>walls.max.x||box.max.z<walls.min.z||box.min.z>walls.max.z,
+        inside:zhao.x>walls.min.x&&zhao.x<walls.max.x&&zhao.z>walls.min.z&&zhao.z<walls.max.z,
+        closerToYue:zhao.distanceTo(commander)<zhao.distanceTo(city.getWorldPosition(new THREE.Vector3())),
+      };
+    });
+    await action(2).waitFor({state:'visible'});
+    await page.waitForTimeout(350);
+    const meeting=await meetingState();
+    assert.ok(meeting.outside&&meeting.closerToYue,'All riders meet Yue outside Yanling: '+JSON.stringify(meeting));
+    await page.clock.fastForward(2000);
+    assert.deepEqual(await meetingState(),meeting,'Party waits outside until ordered into Yanling');
+    await capture(page,'yanling-outside');
     await action(2).click();
+    await action(3).waitFor({state:'visible'});
+    await page.waitForTimeout(350);
+    const inside=await meetingState();
+    assert.ok(inside.inside&&inside.uuid===meeting.uuid,'Same party enters Yanling after the order: '+JSON.stringify(inside));
     await action(3).click();
     await page.locator('#scene-dialog form button').click();
     // A manually selected battlefield camera stays at the crossing through contact.
@@ -677,13 +732,20 @@ async function riverBattle(browser,base){
 }
 
 async function slowStartup(browser,base){
-  let releaseBorders,releaseElevation;
+  let releaseBorders,releaseElevation,releaseImage;
+  let imageRequested=false;
   const borders=new Promise(resolve=>{releaseBorders=resolve;});
   const elevation=new Promise(resolve=>{releaseElevation=resolve;});
+  const image=new Promise(resolve=>{releaseImage=resolve;});
   const {page,errors}=await openBattle(browser,base,{width:1280,height:800},{
     async prepare(page){
       await page.route(/\/js\/atlas_snapshots\.js(?:\?|$)/,async route=>{await borders;await route.continue();});
       await page.route(/\/data\/context\.js(?:\?|$)/,async route=>{await elevation;await route.continue();});
+      await page.route(/\/assets\/changshe-1128-base\.webp(?:\?|$)/,async route=>{
+        imageRequested=true;
+        await image;
+        await route.abort().catch(()=>{});
+      });
     },
   });
   try{
@@ -705,6 +767,7 @@ async function slowStartup(browser,base){
     releaseElevation();
     const {terrain}=await openTerrain(page);
     await waitForCity(terrain,'长社',true);
+    assert.equal(imageRequested,true,'the stalled pre-render was requested before the live 3D map appeared');
     assert.equal(await page.locator('#battle-map-status').isVisible(),false);
     assert.deepEqual(errors,[]);
     await capture(page,'慢网-3D');
@@ -712,8 +775,58 @@ async function slowStartup(browser,base){
   }finally{
     releaseBorders();
     releaseElevation();
+    releaseImage();
     await page.context().close();
   }
+}
+
+async function introWheel(browser,base,flat){
+  const {page,errors}=await openBattle(browser,base,{width:1514,height:850});
+  try{
+    const geographic=await (await page.locator('#national-atlas').elementHandle()).contentFrame();
+    const terrain=flat?null:(await openTerrain(page)).terrain;
+    if(flat)await page.getByRole('button',{name:'重试 3D',exact:true}).waitFor({timeout:90000});
+    const widthKm=()=>geographic.evaluate(()=>{
+      const app=window.atlasApp, r=app.svg.getBoundingClientRect();
+      return Math.max(app.camera.w,app.camera.h*r.width/r.height)*111.31949/app.projector.scale;
+    });
+    const dot=flat?geographic.locator('.changshe-town-dot[data-town="changshe"]'):
+      terrain.locator('.battle-city-dot[data-city="长社"]');
+    await dot.waitFor();
+    const r=await dot.boundingBox();
+    await page.mouse.move(r.x+r.width/2,r.y+r.height/2);
+    const before=await widthKm();
+    for(let i=0;i<26;i++){
+      await page.mouse.wheel(0,-170);
+      await page.waitForTimeout(100);
+    }
+    // The embedded terrain reports its settled camera asynchronously after wheel input.
+    const until=Date.now()+20000;
+    while(await widthKm()>=100 && Date.now()<until)await page.waitForTimeout(200);
+    const after=await widthKm();
+    console.log('Intro wheel '+(flat?'flat':'3D')+' width (km): '+before.toFixed(1)+' -> '+after.toFixed(1));
+    assert.ok(after<100,'Opening map wheel should reach a close city view');
+    await checkScale(geographic,true);
+    if(terrain){
+      await waitForCity(terrain,'长社',true);
+      await terrain.waitForFunction(()=>{
+        const scene=window.testTerrainScene, camera=window.testTerrainCamera;
+        function inView(mesh){
+          if(!mesh)return false;
+          for(let node=mesh;node;node=node.parent)if(!node.visible)return false;
+          const m=new THREE.Matrix4(),v=new THREE.Vector3();
+          mesh.getMatrixAt(0,m);
+          v.setFromMatrixPosition(m).applyMatrix4(mesh.matrixWorld).project(camera);
+          return Math.abs(v.x)<1 && Math.abs(v.y)<1 && Math.abs(v.z)<1;
+        }
+        return inView(scene.getObjectByName('ChangsheCity:长社')?.getObjectByName('city-walls')) &&
+          inView(scene.getObjectByName('ChangsheArmy:han')?.getObjectByName('cast-heads'));
+      },null,{timeout:5000});
+    }
+    await capture(page,flat?'开场滚轮-平面':'开场滚轮-城池');
+    assert.ok(await page.locator('#situation-intro').isVisible());
+    assert.deepEqual(errors,[]);
+  }finally{await page.context().close();}
 }
 
 async function main(){
@@ -725,11 +838,11 @@ async function main(){
   const browser=await chromium.launch({executablePath,args});
   try{
     await slowStartup(browser,base);
-    if(!process.argv.includes('--startup-only')){await desktop(browser,base);await riverBattle(browser,base);await mobile(browser,base,false);}
+    if(!process.argv.includes('--startup-only')){await introWheel(browser,base,false);await desktop(browser,base);await riverBattle(browser,base);await mobile(browser,base,false);}
   }finally{await browser.close();}
   const flat=await chromium.launch({executablePath,args:['--disable-webgl']});
-  try{await mobile(flat,base,true);await followStory(flat,base);}finally{await flat.close();}
+  try{if(!process.argv.includes('--startup-only'))await introWheel(flat,base,true);await mobile(flat,base,true);await followStory(flat,base);}finally{await flat.close();}
 }
 
 if(require.main===module)main().catch(error=>{console.error(error);process.exitCode=1;});
-module.exports={desktop,mobile,followStory,riverBattle};
+module.exports={desktop,mobile,followStory,riverBattle,introWheel};

@@ -1,17 +1,43 @@
 """Exercise year-specific replacement identities without the local licensed data."""
 import csv
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import build_period_admin as builder
 from build_period_admin import read_atlas, read_slice, render
 
 
 class AtlasIdentityTest(unittest.TestCase):
+    def test_missing_source_does_not_replace_existing_bundle(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            output = root / 'period-admin.js'
+            header = 'year,id,name,lon,lat,parent,level\n'
+            republic = root / 'mcgd-republic-county-wgs84.csv'
+            qing = root / 'chgis-1911-wgs84.csv'
+            republic.write_text(header + '1931,one,固始县,115.68,32.18,河南,county\n', encoding='utf-8')
+            qing.write_text(header + '1911,two,某县,113,30,某府,county\n', encoding='utf-8')
+            with patch.object(builder, 'INPUT', root), patch.object(builder, 'OUTPUT', output), redirect_stdout(StringIO()):
+                with patch.object(sys, 'argv', ['build_period_admin.py']):
+                    builder.main()
+                    complete = output.read_bytes()
+                    qing.unlink()
+                    with redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit):
+                        builder.main()
+                    self.assertIn(qing.name, errors.getvalue())
+                    self.assertEqual(output.read_bytes(), complete)
+                with patch.object(sys, 'argv', ['build_period_admin.py', '--allow-partial']):
+                    builder.main()
+                    self.assertNotEqual(output.read_bytes(), complete)
+
     def test_local_tier_preserves_the_sources_administrative_type(self):
         with TemporaryDirectory() as temp:
             source = Path(temp) / 'slice.csv'

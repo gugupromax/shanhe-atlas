@@ -17,7 +17,7 @@ window.atlasBattleFormations = {
   loose: {name:'疏列', columns:5, rows:2, frontage:.9}
 };
 
-// The local sand table and the national atlas draw the same Changshe miniatures.
+// The national atlas draws Changshe miniatures using the original model units.
 // Each part lists its role, primitive, material and transform in the original model units.
 window.ChangsheFigures = (() => {
   function soldier(mounted) {

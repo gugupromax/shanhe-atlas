@@ -6,6 +6,7 @@ import csv
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 from struct import unpack_from
 from zipfile import ZipFile
 
@@ -288,6 +289,8 @@ def render(rows, inputs, atlas_index):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='compare generated output without writing')
+    parser.add_argument('--allow-partial', action='store_true',
+                        help='allow overwriting an existing bundle with missing or empty sources')
     args = parser.parse_args()
     rows, inputs = [], []
     for path, reader in [
@@ -316,6 +319,17 @@ def main():
         if not OUTPUT.is_file() or OUTPUT.read_text(encoding='utf-8') != result:
             parser.error('Local administrative data is stale; rebuild without --check')
     else:
+        if OUTPUT.is_file() and not args.allow_partial:
+            match = re.search(r'^  const inputFiles = (.*);$', OUTPUT.read_text(encoding='utf-8'), re.M)
+            if not match:
+                parser.error('Cannot read the existing source inventory; back up the bundle before using --allow-partial')
+            previous = json.loads(match[1])
+            available = {entry['file'] for entry in inputs if entry.get('rows', entry.get('index names'))}
+            missing = sorted(entry['file'] for entry in previous
+                             if entry.get('rows', entry.get('index names')) and entry['file'] not in available)
+            if missing:
+                parser.error('Existing bundle kept. Restore missing or empty sources, or use --allow-partial: '
+                             + ', '.join(missing))
         OUTPUT.parent.mkdir(parents=True, exist_ok=True)
         temporary = OUTPUT.with_suffix('.js.tmp')
         temporary.write_text(result, encoding='utf-8', newline='\n')

@@ -7,37 +7,33 @@ const vm = require('node:vm');
 const {test} = require('node:test');
 const THREE = require('../../vendor/three.min.js');
 
-test('the archived local renderer builds its mounted and foot actors from the shared figure recipe',()=>{
-  const window={THREE:{...THREE,WebGLRenderer:class {setPixelRatio(){}}}};
-  const element=()=>({dataset:{},append(){},setAttribute(){},addEventListener(){},getContext:()=>({fillText(){}})});
-  const context=vm.createContext({
-    window,document:{createElement:element,getElementById:()=>null},atob,devicePixelRatio:1,
-    matchMedia:()=>({matches:true}),ResizeObserver:class {observe(){}},
-  });
-  const load=name=>vm.runInContext(fs.readFileSync(path.join(__dirname,'../../battles',name),'utf8'),context,{filename:name});
-  load('battle-units.js');
-  load('campaign-changshe-config.js');
-  load('changshe-terrain.js');
-  window.changsheTerrainGrid={width:2,height:2,bounds:[110,31,115,35],data:Buffer.alloc(8).toString('base64')};
-  const recorded={slots:[],parts:[]};
-  const source=window.ChangsheFigures;
-  // Compare conspicuous proportions against the original local makeUnit geometry.
-  const horse=source.parts(true).find(([role])=>role==='horse');
+test('the national renderer uses the shared recipe for four riders and fifteen guards',()=>{
+  const window={};
+  const read=name=>fs.readFileSync(path.join(__dirname,'../..',name),'utf8');
+  vm.runInNewContext(read('battles/battle-units.js'),{window});
+  const recipe=window.ChangsheFigures;
+  const horse=recipe.parts(true).find(([role])=>role==='horse');
   assert.deepEqual(Array.from(horse),['horse','box','wood',0,.12,0,.19,.18,.26]);
-  assert.equal(source.parts(false).some(([role])=>role==='horse'),false);
-  assert.deepEqual(Array.from(source.standard[1]).slice(3),[-.84,.64,0,.39,.29,.035]);
-  window.ChangsheFigures={...source};
-  for(const name of Object.keys(recorded)){
-    window.ChangsheFigures[name]=(...args)=>{
-      const value=source[name](...args);
-      recorded[name].push({argument:args[0],length:value.length});
-      return value;
-    };
-  }
-  const config=window.atlasCampaignDemo;
-  const groups=['emperor','han','jin'].map(id=>config.groups.find(group=>group.id===id));
-  window.createChangsheTerrain(element(),element(),{...config,groups});
-  assert.deepEqual(recorded.slots.map(entry=>entry.length),[12,15,12]);
-  assert.ok(recorded.parts.some(entry=>entry.argument===true),'the old local view requests mounted figures');
-  assert.ok(recorded.parts.some(entry=>!entry.argument),'the old local view requests foot figures');
+  assert.equal(recipe.parts(false).some(([role])=>role==='horse'),false);
+  assert.deepEqual(Array.from(recipe.standard[1]).slice(3),[-.84,.64,0,.39,.29,.035]);
+
+  const source=read('terrain-app.js');
+  const start=source.indexOf('  function createBattleCity(');
+  const end=source.indexOf('  function moveBattleParty(',start);
+  assert.ok(start>=0&&end>start);
+  const build=vm.runInNewContext(source.slice(start,end)+'\ncreateBattleCity;',{
+    THREE,window,cityCast:{'南阳':[['song-nanyang','南阳守军']]},
+    partyScenes:{siege:['南阳','赵玖 · 赤心队']},battleCastStage:'siege',
+    markerGroup:new THREE.Group(),screenLabels:[],terrainSurfaceHeight:()=>0,
+    createSiegeRing:()=>new THREE.Group(),
+    document:{createElement:()=>({dataset:{}})},$:()=>({append(){}}),
+  });
+  const site={name:'南阳',label:{point:new THREE.Vector3()}};
+  build(site);
+  const [{actor:guards}]=site.actors;
+  const {actor:party}=site.addParty();
+  assert.equal(guards.getObjectByName('cast-heads').count,15);
+  assert.equal(guards.getObjectByName('mounts'),undefined);
+  assert.equal(party.getObjectByName('party-horses').count,4);
+  assert.equal(party.getObjectByName('cast-heads').count,4);
 });

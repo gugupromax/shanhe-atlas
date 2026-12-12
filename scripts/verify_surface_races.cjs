@@ -90,6 +90,40 @@ function parentFixture(useTangTiles = false, tilesPackaged = true) {
   `, context);
   return context.api;
 }
+async function checkChangsheArtRecovery() {
+  const timers = new Set();
+  let requests = 0;
+  const root = {
+    async fetch(url, { signal }) {
+      assert.equal(url, 'assets/changshe-1128-base.webp?v=test');
+      requests++;
+      return { ok: true, blob: requests === 1 ? () => new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      }) : async () => ({}) };
+    },
+    async createImageBitmap() { return { width: 10, height: 20 }; },
+  };
+  const read = vm.runInNewContext(`
+    const changsheArt = new Map();
+    ${section(parentSource, '    async function readChangsheArt(', '    function requestSurface(')}
+    readChangsheArt;
+  `, {
+    root, AbortController,
+    doc: { getElementById: () => ({ dataset: { vChangshe: 'test' } }) },
+    setTimeout(fn, delay) { assert.equal(delay, 5000); timers.add(fn); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  });
+  const stalled = read('base', []);
+  const concurrent = read('base', []);
+  await Promise.resolve();
+  assert.equal(requests, 1);
+  for (const timeout of timers) timeout();
+  assert.deepEqual(await Promise.all([stalled, concurrent]), [null, null], 'a stalled body releases both callers to render live');
+  assert.equal((await read('base', [])).height, 20, 'retry fetches instead of reusing a failed promise');
+  assert.equal((await read('base', [])).width, 10);
+  assert.equal(requests, 2, 'successful data is still reused');
+  assert.equal(timers.size, 0);
+}
 // Exercise the actual watchdog with simulated job completions. A missing paint ACK
 // must recover even if the base was decoded and the iframe is already visible.
 function checkStartupDeadline() {
@@ -174,6 +208,7 @@ function base(packets) { return packets.find(packet => packet.quality === 'base'
 
 (async function () {
   checkStartupDeadline();
+  await checkChangsheArtRecovery();
   // Merely exporting/posting a base must not be treated as successful GPU application.
   const waiting = parentFixture();
   waiting.receive({type:'ready'});

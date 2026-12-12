@@ -32,7 +32,7 @@ jobs:
           rsync -a \
             --exclude='.git/' \
             --exclude='.github/' \
-            --exclude='_site/' \
+            --exclude='/_site/' \
             --exclude='data/atlas/' \
             --exclude='data/sources/' \
             --exclude='data/tiles/' \
@@ -40,6 +40,16 @@ jobs:
             --exclude='/battles/changshe-conference.local.png' \
             --exclude='.runtime/' \
             --exclude='.impeccable/' \
+            --exclude='/.dsh-project-memory/' \
+            --exclude='/.agents/' \
+            --exclude='/.codex/' \
+            --exclude='/desktop/' \
+            --exclude='/_归档/' \
+            --exclude='/工作树/' \
+            --exclude='/证据/' \
+            --exclude='/发布准备/' \
+            --exclude='/桌面版*/' \
+            --exclude='/*.cmd' \
             --exclude='docs/' \
             --exclude='scripts/' \
             --exclude='skills/' \

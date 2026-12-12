@@ -102,8 +102,8 @@
     };
     function travelPoint() {
       const leg = travelTowns[battleCastStage];
-      if (!leg) return null;
       const party = latestArmies?.units.find(unit => unit.id === 'emperor');
+      if (!leg && !(battleCastStage === 'yanling' && party)) return null;
       if (party) return app.projector.toScreen(party.lon,party.lat);
       const from = flatTowns.find(town => town.key === leg[0]).point;
       const to = flatTowns.find(town => town.key === leg[1]).point;
@@ -118,7 +118,7 @@
         button.toggleAttribute('data-besieged',besieged);
         const detail = key === 'changshe' ? (relieved ? '长社已解围' : '长社被围 · 韩世忠守城') :
           key === 'nanyang' ? '南阳被围 · 兀术围城' : key === 'shanzhou' ? '金国西路军' : '鄢陵宋军';
-        caption.textContent = !travelTowns[battleCastStage] && key === partyTown ? detail + '\n' + partyText : detail;
+        caption.textContent = !travelTowns[battleCastStage] && battleCastStage !== 'yanling' && key === partyTown ? detail + '\n' + partyText : detail;
       }
     }
     function updateBattleCast(stage, progress = 0, follow = false) {
@@ -164,6 +164,11 @@
       flatParty.hidden = true;
       overlay.append(flatParty);
       for (const town of battleTowns) {
+        const dot = doc.createElement('span');
+        dot.className = 'changshe-town-dot';
+        dot.dataset.town = town.key;
+        dot.setAttribute('aria-hidden','true');
+        dot.hidden = true;
         const button = doc.createElement('button');
         button.type = 'button';
         button.textContent = town.caption || town.name;
@@ -171,8 +176,8 @@
         caption.hidden = true;
         button.append(caption);
         button.onclick = () => openBattleChapter(town.index);
-        overlay.append(button);
-        flatTowns.push({ key:town.key, button, caption, point:app.projector.toScreen(...town.coord) });
+        overlay.append(dot,button);
+        flatTowns.push({ key:town.key, button, caption, dot, point:app.projector.toScreen(...town.coord) });
       }
       updateFlatCast();
       // Generic map taps and double clicks otherwise open hidden atlas cards and load city records.
@@ -198,22 +203,30 @@
         const py = (height - h * scale) / 2 + (travelling[1] - y) * scale;
         if (px>=0 && px<=width && py>=0 && py<=height) {
           flatParty.hidden = false;
-          const caption = battleProgress < 1 ? '赤心队 · 途中' :
+          const caption = battleCastStage === 'yanling' ? '赵玖 · 赤心队' : battleProgress < 1 ? '赤心队 · 途中' :
             battleCastStage === 'journey' ? '赤心队 · 抵鄢陵' : '赤心队 · 抵长社一带';
           if (flatParty.textContent !== caption) flatParty.textContent = caption;
           flatParty.style.left = px+'px'; flatParty.style.top = py+'px';
         }
       }
       const boxes = [];
-      for (const { button, caption, point } of flatTowns) {
-        caption.hidden = !(viewWidthKm <= 200);
+      for (const town of flatTowns) {
+        const {point,dot} = town;
         const px = (width - w * scale) / 2 + (point[0] - x) * scale;
         const py = (height - h * scale) / 2 + (point[1] - y) * scale;
+        dot.hidden = px < 0 || px > width || py < 0 || py > height;
+        town.button.style.visibility = 'hidden';
+        if (dot.hidden) continue;
+        town.px = px; town.py = py;
+        dot.style.left = px+'px'; dot.style.top = py+'px';
+        boxes.push({left:px-4,top:py-4,right:px+4,bottom:py+4});
+      }
+      for (const { button, caption, dot, px, py } of flatTowns) {
+        if (dot.hidden) continue;
+        caption.hidden = !(viewWidthKm <= 200);
         const bw = button.offsetWidth, bh = button.offsetHeight;
-        button.style.visibility = 'hidden';
-        if (px < 0 || px > width || py < 0 || py > height) continue;
-        for (const dx of [0, bw / 2 + 3, -bw / 2 - 3]) {
-          const left = px + dx - bw / 2, top = py - bh / 2;
+        for (const [dx,dy] of [[8,-bh/2],[-bw-8,-bh/2],[-bw/2,-bh-8],[-bw/2,8]]) {
+          const left = px + dx, top = py + dy;
           if (left < 0 || left + bw > width || top < 0 || top + bh > height ||
               boxes.some(box => left < box.right + 2 && left + bw > box.left - 2 &&
                 top < box.bottom + 2 && top + bh > box.top - 2)) continue;
@@ -468,22 +481,27 @@
         const versions = doc.getElementById('atlas-app-script').dataset;
         const version = kind === 'base' ? versions.vChangshe : versions.vChangsheNear;
         const url = 'assets/changshe-1128-' + kind + '.webp' + (version ? '?v=' + encodeURIComponent(version) : '');
-        changsheArt.set(kind, root.fetch(url).then(response => {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 5000);
+        changsheArt.set(kind, root.fetch(url, { signal: controller.signal }).then(response => {
           if (!response.ok) throw new Error('Missing Changshe map image');
           return response.blob();
-        }).catch(() => null));
+        }).catch(() => null).finally(() => clearTimeout(timeout)));
       }
-      const blob = await changsheArt.get(kind);
-      if (!blob) return null;
+      const request = changsheArt.get(kind);
+      const blob = await request;
       try {
-        const bitmap = await root.createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: 'none' });
-        return {bounds, width:bitmap.width, height:bitmap.height, bitmap};
+        if (blob) {
+          const bitmap = await root.createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: 'none' });
+          return {bounds, width:bitmap.width, height:bitmap.height, bitmap};
+        }
       } catch {
-        changsheArt.set(kind, null);
-        return null;
+        // A broken image should fall back to the live map just like a failed fetch.
       }
+      if (changsheArt.get(kind) === request) changsheArt.delete(kind);
+      return null;
     }
-    function requestSurface(sceneKey, cameraView) {
+    function requestSurface(sceneKey, cameraView, immediate = false) {
       if (pendingChildCamera || lastTileTier) return;
       const key = JSON.stringify([sceneKey, cameraView]);
       if (key === surfaceKey) return;
@@ -559,7 +577,7 @@
           }
         }
       };
-      surfaceTimer = setTimeout(run, 160);
+      surfaceTimer = setTimeout(run, immediate ? 0 : 160);
     }
     const checked = name => {
       const el = doc.getElementById('chk-' + name);
@@ -643,7 +661,7 @@
         areaHighlight: screenHighlight ? area?.highlight : null,
         areaHighlightId: screenHighlight ? id(area) : 0,
         layers: layerState });
-      if (active) requestSurface(sceneKey, cameraView);
+      if (active) requestSurface(sceneKey, cameraView, reason === 'activate' && !presented);
     }
     function schedule(reason = 'controller') {
       if (applyingChild) return;
@@ -826,7 +844,7 @@
         clearTimeout(startupTimer);
         surfaceBasePendingId = -1;
         surfaceKey = '';
-        requestSurface(lastSceneKey, readView(app, app.svg.getBoundingClientRect()));
+        requestSurface(lastSceneKey, readView(app, app.svg.getBoundingClientRect()), true);
       } else if (message.type === 'surface-applied' && message.quality === 'detail' && active &&
                  message.sceneKey === lastSceneKey && message.renderId === surfaceRequest * 2 + 1) {
         detailAcknowledged = true;

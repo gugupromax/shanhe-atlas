@@ -6,3 +6,13 @@ topics/*.html linguist-generated=true
 
 # Auto-resolve ?v= / data-v-* cache-busting hash conflicts in index.html
 /index.html merge=sync-version
+
+# GitHub source archives omit mixed-license map data and derived map images.
+/data/atlas/** export-ignore
+/data/atlas/README.md -export-ignore
+/js/atlas_boot.js export-ignore
+/js/atlas_snapshots.js export-ignore
+/js/china_geo_data.js export-ignore
+/assets/changshe-1128-*.webp export-ignore
+/assets/hero_demo_*.webp export-ignore
+/assets/preview_*.webp export-ignore

@@ -817,7 +817,10 @@
       $('polity-toggle').checked=state.layers.polities===true;rebuildMarkers();
     }
     const viewKey=state.center.map(v=>v.toFixed(7)).join(',')+':'+state.widthKm.toFixed(4);
-    if(state.reason!=='child-view'&&viewKey!==fusionViewKey){
+    // A late atlas redraw can still describe the pre-gesture view while the
+    // wheel is active. Keep the local destination until the gesture settles.
+    const staleBattleView=changsheAtlas&&fusionViewTimer!==null&&state.reason==='controller';
+    if(!staleBattleView&&state.reason!=='child-view'&&viewKey!==fusionViewKey){
       const p=mapFrame.toWorld(lon,lat);desired.x=p.x;desired.z=p.z;
       desired.distance=state.widthKm/(2*Math.tan(camera.fov*Math.PI/360)*camera.aspect);
       if(!fusionStarted){desired.theta=0;desired.phi=.7;fusionStarted=true;}
@@ -857,7 +860,13 @@
         // Use the atlas's projected city-label placement and shared collision boxes.
         const label={el,point:xyz(...p.coord),gateIndex:-1,seat:true};
         screenLabels.push(label);
-        if(changsheAtlas)battleSites.push({name:p.name,label});
+        if(changsheAtlas){
+          const dot=document.createElement('span');
+          dot.className='battle-city-dot';dot.dataset.city=p.name;
+          dot.setAttribute('aria-hidden','true');$('labels').append(dot);
+          label.dot=dot;
+          battleSites.push({name:p.name,label});
+        }
       }else{
         labels.push({el,lon:p.coord[0],lat:p.coord[1],type:'fusion-'+p.kind,fusionPoint:p,active});
       }
@@ -1189,6 +1198,7 @@
     for(const site of battleSites){
       if(show&&!site.model&&window.ChangsheFigures)site.model=createBattleCity(site);
       if(site.model)site.model.visible=show;
+      site.label.dot.hidden=Boolean(site.model?.visible);
       if(show&&site.model&&site.name===partyTown)moveBattleParty(site);
       if(site.armies&&armyFrame){
         if(show&&!site.riverLabels&&armyFrame.rivers?.length)site.riverLabels=site.addRivers(armyFrame.rivers);
@@ -1311,6 +1321,10 @@
       label.screenY=Math.round((.5-point.y*.5)*height);
       label.onScreen=(!label.cast||label.show)&&Math.abs(point.z)<1&&label.screenX>=0&&label.screenX<=width&&label.screenY>=0&&label.screenY<=height;
       if(label.onScreen&&label.width===undefined){label.width=label.el.offsetWidth;label.height=label.el.offsetHeight;}
+      if(label.onScreen&&label.dot?.classList.contains('battle-city-dot')&&!label.dot.hidden){
+        const x=label.screenX,y=label.screenY;
+        boxes.push([x-5,y-5,x+5,y+5]);
+      }
     }
     for(const {el,dot,gateIndex,cityPadding=0,seat,cast,below,width:w,height:h,onScreen,screenX:x,screenY:y} of screenLabels){
       if(dot){

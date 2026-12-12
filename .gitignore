@@ -15,3 +15,10 @@ data/tiles/
 
 # Local-only illustration provided for the Changshe preview
 /battles/changshe-conference.local.png
+
+# 本机发布产物、验收材料和迁移备份
+/发布准备/
+/工作树/
+/_归档/
+/桌面版*/
+/证据/

@@ -11,6 +11,13 @@
   let escHtml = null;
   let SVG_ICONS = null;
 
+  function parseCoordinates(lng, lat) {
+    const values = [lng, lat];
+    if (!values.every(value => typeof value === 'number' || (typeof value === 'string' && value.trim()))) return null;
+    const [x, y] = values.map(Number);
+    return Math.abs(x) <= 180 && Math.abs(y) < 90 ? [x, y] : null;
+  }
+
   class AtlasApiMixin {
     clearCustomRoute() {
       if (!this.activeCustomRoute) return;
@@ -1512,28 +1519,9 @@
 
       const singlePlace = placeTokens.length === 1 ? placeTokens[0].place : place;
       const singleYear = placeTokens.length === 1 ? placeTokens[0].year : yr;
-      const hasExplicitCoord =
-        lng !== undefined &&
-        lat !== undefined &&
-        lng !== '' &&
-        lat !== '' &&
-        !Number.isNaN(Number(lng)) &&
-        !Number.isNaN(Number(lat));
-      const resolved = !hasExplicitCoord && singlePlace ? this.resolvePlace(singlePlace, singleYear) : null;
-      const cLng = hasExplicitCoord
-        ? Number(lng)
-        : resolved
-          ? resolved.lng
-          : activePersonEv && activePersonEv.coord
-            ? activePersonEv.coord[0]
-            : null;
-      const cLat = hasExplicitCoord
-        ? Number(lat)
-        : resolved
-          ? resolved.lat
-          : activePersonEv && activePersonEv.coord
-            ? activePersonEv.coord[1]
-            : null;
+      const explicitCoord = parseCoordinates(lng, lat);
+      const resolved = !explicitCoord && singlePlace ? this.resolvePlace(singlePlace, singleYear) : null;
+      const [cLng, cLat] = explicitCoord ?? resolved?.coord ?? activePersonEv?.coord ?? [null, null];
       const hasCoord = cLng !== null && cLat !== null;
 
       const info = hasCoord
@@ -1570,7 +1558,7 @@
         if (stopIdx >= 0) params.set('stop', String(stopIdx));
       }
       if (placeLabel) params.set('place', placeLabel);
-      if (hasExplicitCoord) {
+      if (explicitCoord) {
         params.set('lng', Number(cLng).toFixed(2));
         params.set('lat', Number(cLat).toFixed(2));
       }
@@ -1662,7 +1650,7 @@
       if (needsZhHant) pending.push(this._ensureZhHant());
       if (needsLoreDetail) pending.push(this._ensureLoreDetail());
       // A single explicit coordinate takes precedence over the place name.
-      const countyQueries = placeTokens.length === 1 && lng != null && lat != null && lng !== '' && lat !== ''
+      const countyQueries = placeTokens.length === 1 && parseCoordinates(lng, lat)
         ? [] : placeTokens.filter(tok => /(?:县|縣|\s+County)$/i.test(tok.place));
       const countyLoads = [];
       if (countyQueries.some(tok => tok.year === 741)) countyLoads.push(this._loadTang741Places?.(741));
@@ -1720,16 +1708,9 @@
       }
 
       const singlePlace = placeTokens.length === 1 ? placeTokens[0].place : place;
-      const hasExplicitCoord =
-        lng !== undefined &&
-        lat !== undefined &&
-        lng !== '' &&
-        lat !== '' &&
-        !Number.isNaN(Number(lng)) &&
-        !Number.isNaN(Number(lat));
-      const resolved = !hasExplicitCoord && singlePlace ? this.resolvePlace(singlePlace, this.year) : null;
-      const targetLng = hasExplicitCoord ? Number(lng) : resolved ? resolved.lng : null;
-      const targetLat = hasExplicitCoord ? Number(lat) : resolved ? resolved.lat : null;
+      const explicitCoord = parseCoordinates(lng, lat);
+      const resolved = !explicitCoord && singlePlace ? this.resolvePlace(singlePlace, this.year) : null;
+      const [targetLng, targetLat] = explicitCoord ?? resolved?.coord ?? [null, null];
 
       if (targetLng !== null && targetLat !== null) {
         const z = Math.max(
@@ -1764,7 +1745,7 @@
           ? resolved.name
           : rawTrim || (resolved ? resolved.name : '');
         this.openGenealogyAt(targetLng, targetLat, pinLabel);
-      } else if (zoom !== undefined && zoom !== null && zoom !== '' && !Number.isNaN(Number(zoom))) {
+      } else if (lng == null && lat == null && zoom != null && zoom !== '' && !Number.isNaN(Number(zoom))) {
         const z = Math.max(1, Math.min(8, Number(zoom)));
         const w = 1000 / z;
         const h = 700 / z;
@@ -1823,8 +1804,14 @@
       return [];
     }
 
+    _loadSearchAdminPlaces() {
+      return this.year === 741 ? this._loadTang741Places?.() : this._loadPeriodAdminPlaces?.(true);
+    }
+
     _restoreFromQuery() {
       const q = new URLSearchParams(location.search);
+      const queryLng = q.get('lng') ?? undefined;
+      const queryLat = q.get('lat') ?? undefined;
       if (
         q.has('year') ||
         q.has('place') ||
@@ -1838,11 +1825,11 @@
       const queryBag = `${q.get('place') || ''} ${q.get('hover') || ''} ${q.get('q') || ''} ${q.get('person') || ''} ${q.get('event') || ''} ${q.get('journey') || ''} ${q.get('year') || ''}`;
       const needsEn = this.locale === 'en' || /[a-z]/i.test(queryBag);
       const needsHant = this.locale === 'zh-tw' || /[\u4e00-\u9fff]/.test(queryBag);
-      const afterFullSnapshots = (fn, delayMs = 80) => {
+      const afterFullSnapshots = (fn, delayMs = 80, needsAllSnapshots = true) => {
         const run = () => setTimeout(fn, delayMs);
         const tasks = [];
         const snapshotsReady =
-          !this._fullSnapshotsLoaded && typeof window !== 'undefined' ? this._ensureFullSnapshots() : null;
+          needsAllSnapshots && !this._fullSnapshotsLoaded && typeof window !== 'undefined' ? this._ensureFullSnapshots() : null;
         if (snapshotsReady) tasks.push(snapshotsReady);
         if (!this._isLoreDetailLoaded() && typeof window !== 'undefined') {
           // A plain ?year= link shows nothing from the lore bundle: let the borders download first.
@@ -1876,19 +1863,14 @@
         this.locate({
           year: q.has('year') ? q.get('year') : undefined,
           place: q.get('place') || '',
-          lng: q.has('lng') ? Number(q.get('lng')) : undefined,
-          lat: q.has('lat') ? Number(q.get('lat')) : undefined,
+          lng: queryLng,
+          lat: queryLat,
           zoom: q.has('zoom') ? Number(q.get('zoom')) : undefined,
         }, false);
       } else {
-        let traceParts = null;
-        if (q.has('trace')) {
-          const parts = (q.get('trace') || '').split(',').map(Number);
-          if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
-            traceParts = parts;
-            this.activeTrace = [parts[0], parts[1]];
-          }
-        }
+        const trace = q.get('trace')?.split(',');
+        const traceParts = trace?.length === 2 ? parseCoordinates(...trace) : null;
+        if (traceParts) this.activeTrace = traceParts;
         if (q.has('year')) {
           const rawYr = q.get('year') || '';
           const yList = this._parseYearList(rawYr);
@@ -1913,19 +1895,18 @@
             this.openGenealogyAt(traceParts[0], traceParts[1]);
           }, 80);
         }
-        if (q.has('zoom') || q.has('center')) {
+        const centerParts = q.get('center')?.split(',');
+        const center = centerParts?.length === 2 ? parseCoordinates(...centerParts) : null;
+        if (center || (!centerParts && q.has('zoom'))) {
           const z = Math.max(1, Math.min(8, Number(q.get('zoom')) || this.camera.zoom));
           const w = 1000 / z;
           const h = 700 / z;
           let x = this.camera.x;
           let y = this.camera.y;
-          if (q.has('center')) {
-            const [lng, lat] = q.get('center').split(',').map(Number);
-            if (!Number.isNaN(lng) && !Number.isNaN(lat)) {
-              const [tx, ty] = this.projector.toScreen(lng, lat);
-              x = tx - w * 0.5;
-              y = ty - h * 0.5;
-            }
+          if (center) {
+            const [tx, ty] = this.projector.toScreen(...center);
+            x = tx - w * 0.5;
+            y = ty - h * 0.5;
           }
           this.camera = { x, y, w, h, zoom: z };
           this._applyCamera();
@@ -1940,8 +1921,7 @@
         const countiesReady = (pendingYearRestore ?? Promise.resolve(this.year)).then(async (year) => {
           if (year === null || !isSearchCurrent(year)) return null;
           try {
-            if (year === 741) await this._loadTang741Places?.();
-            else if (/(?:县|縣|\s+County)$/i.test(rawQ)) await this._loadPeriodAdminPlaces?.(true);
+            await this._loadSearchAdminPlaces();
           } catch {
             // The optional county asset must not block results from the base atlas.
           }
@@ -1975,14 +1955,14 @@
             this.inspect({
               year: q.has('year') ? q.get('year') : undefined,
               place: q.get('place') || '',
-              lng: q.has('lng') ? Number(q.get('lng')) : undefined,
-              lat: q.has('lat') ? Number(q.get('lat')) : undefined,
+              lng: queryLng,
+              lat: queryLat,
               zoom: q.has('zoom') ? Number(q.get('zoom')) : undefined,
               person: q.get('person') || q.get('event') || q.get('journey') || undefined,
               stop: q.has('stop') ? Number(q.get('stop')) : undefined,
             })
           );
-        }, 40);
+        }, 40, !(window.ATLAS_DESKTOP_DEFAULT_PHASE && Array.from(q.keys()).every(key => key === 'year')));
       }
       if (q.has('hover')) {
         const targetPref = q.get('hover');
@@ -2017,12 +1997,10 @@
           if (matches.length > 1) {
             // Same name more than once in this year: take the one nearest the linked place.
             const spot = q.has('place')
-              ? this.resolvePlace((q.get('place') || '').split(/[,，]/)[0], this.year)
-              : q.has('lng') && q.has('lat')
-                ? { lng: Number(q.get('lng')), lat: Number(q.get('lat')) }
-                : null;
-            if (spot && Number.isFinite(spot.lng) && Number.isFinite(spot.lat)) {
-              const [sx, sy] = this.projector.toScreen(spot.lng, spot.lat);
+              ? this.resolvePlace((q.get('place') || '').split(/[,，]/)[0], this.year)?.coord
+              : parseCoordinates(queryLng, queryLat);
+            if (spot) {
+              const [sx, sy] = this.projector.toScreen(...spot);
               let bestDist = Infinity;
               for (const node of matches) {
                 const box = node.getBBox();

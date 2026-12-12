@@ -66,6 +66,7 @@ window.atlasCampaignDemo={
     xiping:["中阳山，八百骑留下半数", "半数军士下马步行去比阳，余下约四百人一人双马，赶往西平。南阳佯动的约万人只回城四千，东寨也失了。"],
     detour:["过西平，再择马北行", "赵玖再次留下部分军士，绕开郾城。杜岩走过这条路，途中仍可能撞见零散金骑。"],
     meeting:["鄢陵城外 · 赵玖与岳飞议战", "韩世忠还在长社城里。金军已经分兵，岳飞请趁各路尚未回援时集中出击。"],
+    'enter-yanling':['议战毕，赵玖与岳飞入城','两人从城外会合处动身，同赴鄢陵县衙。'],
     yamen:["张宪护衙，岳飞去召集诸将", "郦琼奉旨。等各部将领到齐，再当面对质杜充。"],
     conference:["斧决杜充", "赵玖当众让岳飞负责调度，随后处置杜充。接下来，诸军按岳飞号令出兵。"],
     'march-yue':['马皋走长葛，岳飞先向临颍','李逵诈降，把北路宋军的消息送入金营。挞懒眼前有两路动静，还不知道赵玖已到鄢陵。'],
@@ -143,7 +144,7 @@ window.atlasCampaignDemo={
   controls:[
     {label:'看鄢陵援军为何不动',signal:'briefing',focus:{kind:'situation'},consumed:'briefing'},
     {label:'南阳佯动 · 赵玖绕行',signal:'depart',focus:{kind:'all'},after:['courier'],consumed:'departure'},
-    {label:'进鄢陵县衙',signal:'yamen',focus:{kind:'front',id:'yanling'},after:['meeting'],consumed:'yamen'},
+    {label:'进鄢陵县衙',signal:'yamen',focus:{kind:'front',id:'yanling'},after:['meeting'],consumed:'enter-yanling'},
     {label:'召集诸将 · 堂上问责',signal:'conference',focus:{kind:'front',id:'yanling'},after:['yamen'],consumed:'conference'},
     {label:'按岳飞部署出兵',signal:'yue',focus:{kind:'situation'},after:['conference'],consumed:'march-yue'},
     {label:'赵玖率援军抵近浮桥',signal:'emperor',focus:{kind:'front',id:'ford'},after:['wang-arrival'],consumed:'march-emperor'},
@@ -162,11 +163,14 @@ window.atlasCampaignDemo={
     {id:'xiping',at:0,after:['departure'],arrived:'emperor',title:'经中阳山向西平',detail:'路线按章中地名作示意，绕开郾城一线的具体路段从略。',effects:[
       {kind:'march',unit:'emperor',front:'xiping',duration:5},{kind:'status',unit:'decoy',value:'withdrawing'}]},
     {id:'detour',at:0,after:['xiping'],arrived:'emperor',title:'绕郾城向鄢陵',detail:'南阳佯动付出代价。赵玖一行继续北行，视角可跟随赤心队。',effects:[
-      {kind:'front',front:'nanyang',value:'佯动部队退回'},{kind:'march',unit:'emperor',front:'yanling',x:77,y:20,duration:8}]},
+      {kind:'front',front:'nanyang',value:'佯动部队退回'},{kind:'march',unit:'emperor',front:'yanling',x:75.5,y:26,duration:8}]},
     {id:'meeting',at:0,after:['detour'],arrived:'emperor',title:'鄢陵 · 赵玖先与岳飞议战',detail:'赵玖抵鄢陵后与岳飞会合，询问此战能否取胜。岳飞主张趁金军分散、尚不知赵玖已到之际集中兵力出战，赵玖支持由他部署。',
       people:'赵玖、岳飞',source:'卷二第 63–64 章《问答》《堂论》',effects:[
       {kind:'front',front:'yanling',value:'赵玖与岳飞议战'}]},
-    {id:'yamen',at:0,after:['meeting'],signal:'yamen',title:'鄢陵 · 入城与召集诸将',detail:'岳飞与赵玖同到县衙前，张宪率踏白军留下护卫。岳飞出城召集各部将领；林学士先稳住掌城防的郦琼，赵玖进衙召杜充。',
+    {id:'enter-yanling',at:0,after:['meeting'],signal:'yamen',title:'议战毕，赵玖与岳飞入城',detail:'两人从城外会合处动身，同赴鄢陵县衙。',effects:[
+      {kind:'march',unit:'emperor',front:'yanling',x:77,y:21,duration:2},
+      {kind:'march',unit:'yue',front:'yanling',x:76.5,y:21.5,duration:2}]},
+    {id:'yamen',at:0,after:['enter-yanling'],arrived:'emperor',title:'鄢陵 · 入城与召集诸将',detail:'岳飞与赵玖同到县衙前，张宪率踏白军留下护卫。岳飞出城召集各部将领；林学士先稳住掌城防的郦琼，赵玖进衙召杜充。',
       people:'赵玖、岳飞、张宪、郦琼',source:'卷二第 64 章《堂论》',effects:[
       {kind:'front',front:'yanling',value:'诸将赴县衙'}]},
     {id:'conference',at:0,after:['yamen'],signal:'conference',title:'鄢陵堂论 · 处置杜充',detail:'杜充辩称局势不可为。岳飞召齐诸将后，赵玖问岳飞能否取胜，当众明确由岳飞调度，并亲手处决杜充。',

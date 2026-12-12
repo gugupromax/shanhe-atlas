@@ -31,6 +31,12 @@ test('public staging excludes local-only generated map layers', () => {
   assert.ok(docker.includes(localImage));
   assert.ok(pages.includes(`--exclude='/${localImage}'`));
   assert.ok(pages.includes(`test ! -e _site/${localImage}`));
+  for (const directory of ['desktop', '_归档', '_site', '工作树', '证据', '发布准备',
+    '桌面版*', '.dsh-project-memory', '.agents', '.codex']) {
+    assert.ok(docker.includes(directory), directory);
+    assert.ok(pages.includes(`--exclude='/${directory}/'`), directory);
+  }
+  assert.ok(docker.includes('*.cmd') && pages.includes("--exclude='/*.cmd'"));
 });
 
 test('verify_all rejects invalid selections and reports successful subsets', () => {

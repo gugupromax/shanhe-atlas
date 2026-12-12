@@ -50,15 +50,16 @@ function countySearchLink(query = '金牛县', year = '741') {
     _fullSnapshotsLoaded:true,
     _id: id => id === 'inp-map-search' ? input : null,
     _armUrlSync() {},
-    jumpToYear(year) { this.year = year; input.value = ''; },
+    jumpToYear(year) { this.year = year; this.dynastyIdx = this._findDynastyIndex(year); input.value = ''; },
     _loadTang741Places() { loads.push(this.year); return pending; },
     _loadPeriodAdminPlaces() { loads.push(this.year); return pending; },
     _selectSearchResult(hit) { selections.push({title:hit.titleZh, year:this.year}); },
   });
   return {
     ctrl, sandbox, input, loads, selections,
-    releaseCountyData() {
-      vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/tang_741.js'), 'utf8'), sandbox);
+    releaseCountyData(provider) {
+      if (provider) sandbox.window.ATLAS_PERIOD_ADMIN = provider;
+      else vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/tang_741.js'), 'utf8'), sandbox);
       release();
     },
     rejectCountyData() { reject(new Error('County asset unavailable')); },
@@ -155,19 +156,63 @@ test('URL quick search falls back to existing data when the optional county requ
   assert.deepEqual(link.loads, [741]);
 });
 
-test('other years request the optional admin layer only for county names', async () => {
+test('URL quick search shares optional county data with the search box in other years', async () => {
   const ordinary = countySearchLink('蓝关', '819');
   ordinary.ctrl._restoreFromQuery();
   await ordinary.flush();
-  assert.deepEqual(ordinary.loads, []);
+  assert.deepEqual(ordinary.loads, [819]);
+  ordinary.rejectCountyData();
+  await ordinary.flush();
   assert.equal(ordinary.selections.length, 1);
-  const county = countySearchLink('蓝田县', '819');
+  const county = countySearchLink('固始', '1931');
   county.ctrl._restoreFromQuery();
   await county.flush();
-  assert.deepEqual(county.loads, [819]);
+  assert.deepEqual(county.loads, [1931]);
   assert.deepEqual(county.selections, []);
-  county.rejectCountyData();
+  county.releaseCountyData({
+    placesForYear:year => year === 1931 ? [
+      {id:'slice:1931:1:DH155846-1', level:'county', ancient:'固始县', coord:[115.68,32.18], parent:'河南'},
+    ] : [],
+  });
   await county.flush();
+  assert.deepEqual(county.selections, [{title:'固始县',year:1931}]);
+});
+
+test('invalid location, center and trace coordinates leave the map intact', () => {
+  const {ctrl, sandbox} = createValidationContext({fastMode:true});
+  const before = ctrl.camera;
+  const beforeTrace = ctrl.activeTrace;
+  const opened = [];
+  Object.assign(ctrl, {
+    _fullSnapshotsLoaded:true,
+    _isLoreDetailLoaded:() => true,
+    _id:() => null,
+    _armUrlSync() {},
+    _applyCamera() {},
+    _getViewportAspect:() => 0.7,
+    stopAutoplay() {},
+    closeMilestoneBalloon() {},
+    openGenealogyAt(lng, lat) { opened.push([lng, lat]); },
+  });
+  sandbox.setTimeout = () => {};
+  for (const search of [
+    '?lng=34.02&lat=113.82&zoom=6',
+    '?lng=Infinity&lat=34',
+    '?lng=&lat=34',
+    '?center=34.02,113.82&zoom=6',
+    '?center=%20,34',
+    '?trace=34.02,113.82',
+  ]) {
+    sandbox.location.search = search;
+    ctrl._restoreFromQuery();
+    assert.equal(ctrl.camera, before, search);
+  }
+  assert.equal(ctrl.activeTrace, beforeTrace);
+  assert.deepEqual(opened, []);
+  assert.equal(ctrl.inspect({year:1931,lng:34.02,lat:113.82}).coord, null);
+  ctrl.locate({lng:'0',lat:'0'});
+  assert.deepEqual(opened, [[0,0]]);
+  assert.ok(Number.isFinite(ctrl.camera.y));
 });
 
 test('county lookup respects the requested year and withholds ambiguous coordinates', () => {

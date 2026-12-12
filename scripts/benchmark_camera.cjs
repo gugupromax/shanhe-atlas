@@ -11,8 +11,10 @@ const url = process.env.ATLAS_URL || 'http://127.0.0.1:8765/';
 const baseRef = process.env.CAMERA_BASE_REF || 'origin/main';
 const duration = Number(process.env.CAMERA_DURATION || 3000);
 const repetitions = Number(process.env.CAMERA_RUNS || 3);
-const output = path.resolve(process.env.CAMERA_OUTPUT || '/tmp/jiangshan-camera-benchmark.json');
 const root = path.resolve(__dirname, '..');
+const output = process.env.CAMERA_OUTPUT
+  ? path.resolve(process.env.CAMERA_OUTPUT)
+  : path.join(root, '.runtime', 'benchmarks', 'camera.json');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
 const trackedAssets = [...CONTROLLER_SCRIPTS, 'css/style.css', 'index.html'];
 const baseline = Object.fromEntries(

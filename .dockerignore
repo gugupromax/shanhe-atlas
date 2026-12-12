@@ -11,6 +11,17 @@ assets/tang-741-tiles
 battles/changshe-conference.local.png
 .runtime
 .impeccable
+.dsh-project-memory
+.agents
+.codex
+desktop
+_归档
+_site
+工作树
+证据
+发布准备
+桌面版*
+*.cmd
 geojson/demo.html
 assets/hero_demo_*.webp
 assets/preview_*.webp

@@ -143,12 +143,7 @@
       height: Math.max(1, Math.round(projected.height * scale)) };
   }
 
-  function isPublishedAsset(url) {
-    return url.origin === 'https://gugupromax.github.io' && url.pathname.startsWith('/shanhe-atlas/') &&
-      !/%(?:2f|5c|25)/i.test(url.pathname);
-  }
-
-  function localAssetUrl(value, base) {
+  function localAssetUrl(value, base, pageUrl = base) {
     const url = new URL(value, base);
     if (url.protocol === 'data:') {
       if (!/^data:image\/(?:png|webp|jpe?g|gif|svg\+xml|avif|bmp|x-icon)[;,]/i.test(url.href)) {
@@ -156,13 +151,16 @@
       }
       return url.href;
     }
-    const origin = new URL(base);
-    const loopback = ['localhost', '127.0.0.1', '[::1]'];
-    const isLocalHttp = ['http:', 'https:'].includes(url.protocol) && loopback.includes(url.hostname) &&
-      url.origin === origin.origin;
-    const isLocalFile = url.protocol === 'file:' && origin.protocol === 'file:' && !url.hostname;
-    const isPublished = isPublishedAsset(origin) && isPublishedAsset(url);
-    if ((!isLocalHttp && !isLocalFile && !isPublished) || url.username || url.password || origin.username || origin.password) {
+    const page = new URL(pageUrl);
+    const directory = new URL('.', page).pathname;
+    const http = page.protocol === 'http:' || page.protocol === 'https:';
+    const localFile = page.protocol === 'file:' && !page.hostname;
+    const desktop = page.origin === 'https://atlas.shanhe.example';
+    const inside = candidate => candidate.protocol === page.protocol && candidate.origin === page.origin &&
+      (!localFile || !candidate.hostname) && !candidate.username && !candidate.password &&
+      candidate.pathname.startsWith(directory) && !/%(?:2f|5c|25)/i.test(candidate.pathname);
+    if ((!http && !localFile) || (desktop && !(typeof window !== 'undefined' && window.chrome?.webview)) ||
+        ![page, new URL(base), url].every(inside)) {
       throw new Error('原地图纹理拒绝项目范围外的资源: ' + url.origin);
     }
     return url.href;
@@ -175,9 +173,11 @@
     const doc = svg.ownerDocument;
     const win = doc.defaultView;
     const assets = new Map();
+    // CSS imports resolve relative to their own stylesheet inside the actual page directory.
+    const projectAssetUrl = (value, base = doc.baseURI) => localAssetUrl(value, base, doc.URL);
 
     function readAsset(value, base) {
-      const url = localAssetUrl(value, base || doc.baseURI);
+      const url = projectAssetUrl(value, base);
       if (url.startsWith('data:')) return Promise.resolve(url);
       if (!assets.has(url)) {
         const promise = (async function () {
@@ -221,7 +221,7 @@
           // Do not reintroduce web-font or import requests into an SVG image.
           if (rule.type === 5 || rule.type === 7) continue;
           if (rule.type === 3) {
-            const importUrl = localAssetUrl(rule.href, base);
+            const importUrl = projectAssetUrl(rule.href, base);
             if (rule.styleSheet) await visit(rule.styleSheet.cssRules, importUrl);
           } else if (rule.type === 4) {
             // Evaluate against the map's current device, not the 4096px image.
@@ -262,7 +262,7 @@
       for (const sheet of Array.from(doc.styleSheets)) {
         if (sheet.disabled) continue;
         if (sheet.media && sheet.media.mediaText && !win.matchMedia(sheet.media.mediaText).matches) continue;
-        if (sheet.href) localAssetUrl(sheet.href, doc.baseURI);
+        if (sheet.href) projectAssetUrl(sheet.href);
         await visit(sheet.cssRules, sheet.href || doc.baseURI);
       }
       return chunks.join('\n');

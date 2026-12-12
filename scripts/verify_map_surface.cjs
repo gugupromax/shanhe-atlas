@@ -28,6 +28,13 @@ for (const b of [null, [0, 0, 1], [0, NaN, 1, 2], [10, 1, 0, 2], [0, -90, 10, 2]
 assert.throws(() => surface.textureSize({ width: 1, height: 2 }, 0));
 assert.throws(() => surface.textureSize({ width: 1, height: 2 }, Infinity));
 const base = 'http://127.0.0.1:8123/index.html';
+const desktopBase = 'https://atlas.shanhe.example/index.html';
+assert.throws(() => surface.localAssetUrl('assets/map.webp', desktopBase));
+global.window = {chrome:{webview:{}}};
+try {
+  assert.equal(surface.localAssetUrl('assets/map.webp', desktopBase), 'https://atlas.shanhe.example/assets/map.webp');
+  assert.throws(() => surface.localAssetUrl('https://example.com/map.webp', desktopBase));
+} finally { delete global.window; }
 assert.equal(surface.localAssetUrl('assets/map.webp', base), 'http://127.0.0.1:8123/assets/map.webp');
 assert.ok(surface.localAssetUrl('data:image/png;base64,AA==', base).startsWith('data:'));
 assert.ok(surface.localAssetUrl('a.png', 'file:///E:/map/index.html').endsWith('/map/a.png'));
@@ -35,10 +42,9 @@ for (const url of ['https://example.com/a.png', '//evil.test/a.png', 'http://127
   'javascript:alert(1)', 'data:text/html,<script>', 'file://server/share/a.png']) {
   assert.throws(() => surface.localAssetUrl(url, base));
 }
-assert.throws(() => surface.localAssetUrl('a.png', 'https://example.com/index.html'));
 const projectPage = 'https://gugupromax.github.io/shanhe-atlas/';
 assert.equal(surface.localAssetUrl('css/style.css?v=1', projectPage), projectPage + 'css/style.css?v=1');
-assert.equal(surface.localAssetUrl('../assets/map.webp', projectPage + 'css/style.css'), projectPage + 'assets/map.webp');
+assert.equal(surface.localAssetUrl('../assets/map.webp', projectPage + 'css/style.css', projectPage), projectPage + 'assets/map.webp');
 for (const value of ['../other/map.webp', '/shanhe-atlas2/map.webp', '%2e%2e/other/map.webp',
   'assets/%2e%2e%2f%2e%2e%2fother/map.webp', 'assets/%5cmap.webp', 'assets/%252e%252e%252fmap.webp',
   'https://guest@gugupromax.github.io/shanhe-atlas/assets/map.webp', 'https://cdn.example.com/map.webp',
@@ -47,6 +53,18 @@ for (const value of ['../other/map.webp', '/shanhe-atlas2/map.webp', '%2e%2e/oth
 }
 assert.throws(() => surface.localAssetUrl(projectPage + 'map.webp', 'https://gugupromax.github.io/other/'));
 assert.throws(() => surface.localAssetUrl(projectPage + 'map.webp', base));
+const customPage = 'https://atlas.example/maps/shanhe/index.html?year=741';
+const customRoot = 'https://atlas.example/maps/shanhe/';
+assert.equal(surface.localAssetUrl('../assets/map.webp', customRoot + 'css/style.css', customPage),
+  customRoot + 'assets/map.webp');
+for (const ref of ['../../outside/map.webp', '/maps/shanhe-other/map.webp', 'https://cdn.example/map.webp',
+  'assets/%2fmap.webp']) {
+  assert.throws(() => surface.localAssetUrl(ref, customPage), ref);
+}
+assert.throws(() => surface.localAssetUrl('map.webp', 'https://atlas.example/maps/other/style.css', customPage));
+assert.throws(() => surface.localAssetUrl('map.webp', 'https://other.example/maps/shanhe/', customPage));
+assert.equal(surface.localAssetUrl('css/style.css', 'http://192.0.2.10:8008/index.html'),
+  'http://192.0.2.10:8008/css/style.css');
 
 for (const [input, expected] of [
   ['.one, .two:hover, .three', ['.one', '.two:hover', '.three']],
@@ -117,7 +135,7 @@ class Node {
   getScreenCTM() { return { a: 2, b: 0, c: 0, d: 2 }; }
 }
 
-function fixture(page = base) {
+function fixture(page = base, documentUrl = page) {
   let fetchCount = 0, revoked = 0, serialized = null, imageFails = false, canvasFails = false, contextMode = 'person';
   const rootCss = Object.assign(new Style({ '--water-fill': '#d6e0de', '--serif-stack': 'SimSun, serif' }),
     { 0: '--water-fill', 1: '--serif-stack', length: 2, fontFamily: 'SimSun, serif' });
@@ -125,7 +143,7 @@ function fixture(page = base) {
   const rule = (selectorText, cssText, cssRules = []) => ({ type: 1, selectorText,
     style: { cssText }, cssRules, cssText: selectorText + '{' + cssText + '}' });
   const doc = {
-    baseURI: page, documentElement: new Node('html', { lang: 'en' }), fonts: { ready: Promise.resolve() },
+    URL: documentUrl, baseURI: page, documentElement: new Node('html', { lang: 'en' }), fonts: { ready: Promise.resolve() },
     styleSheets: [{ href: new URL('css/style.css', page).href, cssRules: [
       rule('.polity-shape', 'fill:#c49562;stroke-width:2;vector-effect:non-scaling-stroke'),
       rule('.polity-shape:hover', 'fill:red'),
@@ -228,6 +246,12 @@ function fixture(page = base) {
   const published = fixture(projectPage);
   assert.match((await published.exporter.render(request)).url, /^data:image\/png;base64,/);
   assert.equal(published.fetchCount, 1, 'published atlas reads its own relief image');
+  const custom = fixture(customPage);
+  assert.match((await custom.exporter.render(request)).url, /^data:image\/png;base64,/);
+  assert.equal(custom.fetchCount, 1, 'custom domain and mount path support live terrain textures');
+  const outside = fixture('https://atlas.example/maps/other/', customPage);
+  await assert.rejects(outside.exporter.render(request), /拒绝/);
+  assert.equal(outside.fetchCount, 0, 'a document base tag cannot expand the project scope');
   const marker = {};
   published.doc.defaultView.createImageBitmap = async (_canvas, options) => {
     assert.deepEqual(options, {imageOrientation:'flipY',premultiplyAlpha:'none'});
